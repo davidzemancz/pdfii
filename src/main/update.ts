@@ -5,15 +5,17 @@ import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:
 import { createReadStream, createWriteStream, renameSync } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream } from 'node:stream/web'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
+import type { UpdateState } from '../shared.ts'
 import { powershell } from './powershell.ts'
 import { isWritable } from './save.ts'
 import type { SettingsStore } from './settings.ts'
 
-export const RELEASES = 'https://github.com/davidzemancz/pdfii/releases'
+export const REPOSITORY = 'https://github.com/davidzemancz/pdfii'
+export const RELEASES = `${REPOSITORY}/releases`
 export const PUBLIC_KEY = 'MCowBQYDK2VwAyEAqrclGAQntjrOJGRDZci/RHelqA6X8yZxp+NS06sZ+U8='
 
 interface UpdateFile { name: string; sha256: string }
@@ -51,14 +53,20 @@ async function get(url: string, fetch: Fetch): Promise<Response> {
   return response
 }
 
-/** Stáhne soubor do složky. Už stažený použije znovu, s jiným otiskem ho odmítne. */
-export async function download(url: string, dir: string, file: UpdateFile, fetch: Fetch): Promise<string> {
+/** Stáhne soubor do složky. Už stažený použije znovu, s jiným otiskem ho odmítne. Procenta nehlásí, když server neuvede velikost. */
+export async function download(url: string, dir: string, file: UpdateFile, fetch: Fetch, onProgress: (percent?: number) => void = () => {}): Promise<string> {
   const path = join(dir, basename(file.name))
   if (await matches(path, file.sha256)) return path
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { recursive: true })
   const partial = `${path}.part`
-  await pipeline(Readable.fromWeb((await get(url, fetch)).body as ReadableStream), createWriteStream(partial))
+  const { body, headers } = await get(url, fetch)
+  const size = Number(headers.get('content-length'))
+  let received = 0
+  const report = () => onProgress(size ? Math.min(100, Math.floor((received / size) * 100)) : undefined)
+  report()
+  const counter = new Transform({ transform(chunk: Buffer, _encoding, done) { received += chunk.length; report(); done(null, chunk) } })
+  await pipeline(Readable.fromWeb(body as ReadableStream), counter, createWriteStream(partial))
   if (!await matches(partial, file.sha256)) {
     await rm(partial, { force: true })
     throw new Error('Stažená aktualizace je poškozená.')
@@ -130,18 +138,25 @@ interface UpdaterOptions {
   fetch: Fetch
   /** Nabídne ruční stažení, když se aplikace nemůže vyměnit sama. */
   offerDownload(version: string): void
-  /** Nová verze je stažená a čeká na ukončení aplikace. */
-  onReady(): void
+  /** Stahování nebo příprava nové verze pokročily. Bez hodnoty se žádná nestahuje ani nečeká na instalaci. */
+  onChange(state?: UpdateState): void
 }
 
 /** Novou verzi stáhne na pozadí při `check`, nainstaluje ji až `install` při ukončení aplikace. */
-export function createUpdater({ version, packaged, dir, native, settings, fetch, offerDownload, onReady }: UpdaterOptions) {
+export function createUpdater({ version, packaged, dir, native, settings, fetch, offerDownload, onChange }: UpdaterOptions) {
   const mac = process.platform === 'darwin'
   const app = dirname(dirname(dirname(process.execPath)))
   let checked = false
   let restart = false
   let ready: { version: string; install: () => void } | undefined
+  let state: UpdateState | undefined
   const enabled = () => settings.read().autoUpdate ?? true
+
+  function setState(next?: UpdateState) {
+    if (isDeepStrictEqual(next, state)) return
+    state = next
+    onChange(state)
+  }
 
   async function prepare() {
     const writable = !mac || await isWritable(app)
@@ -153,14 +168,15 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
     // Spuštěná z obrazu disku nebo z karantény macOS ji vyměnit nejde, nebo se to minule nepovedlo.
     if (!writable || settings.read().failedUpdate === latest.version) return offerDownload(latest.version)
 
-    const path = await download(`${RELEASES}/download/v${latest.version}/${file.name}`, dir, file, fetch)
+    const path = await download(`${RELEASES}/download/v${latest.version}/${file.name}`, dir, file, fetch,
+      (percent) => setState({ version: latest.version, ready: false, percent }))
     if (mac) {
       const fresh = await unpack(path, app)
       ready = { version: latest.version, install: () => swap(app, fresh) }
     } else {
       ready = { version: latest.version, install: () => installOnWindows(native, path, process.pid, restart) }
     }
-    onReady()
+    setState({ version: latest.version, ready: true })
   }
 
   async function check() {
@@ -170,6 +186,7 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
       await prepare()
     } catch (e) {
       checked = false // třeba bez připojení; zkusí se to při příštím spuštění
+      setState(undefined)
       console.error('Aktualizace:', e)
     }
   }
@@ -180,7 +197,6 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
       settings.update({ autoUpdate: on })
       void check()
     },
-    readyVersion: () => ready?.version,
     /** Po ukončení se nová verze nainstaluje a hned spustí. */
     restartAfterInstall() { restart = true },
     install() {

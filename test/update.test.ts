@@ -36,6 +36,18 @@ test('stažený soubor se použije znovu, poškozený se odmítne', inTemp(async
   assert.equal(requests, 2)
 }))
 
+test('průběh stahování v procentech, bez známé velikosti jen že se stahuje', inTemp(async (temp) => {
+  const file = { name: 'a.zip', sha256: createHash('sha256').update('obsah').digest('hex') }
+  const progress = async (dir: string, headers: Record<string, string>) => {
+    const seen: (number | undefined)[] = []
+    const body = new ReadableStream({ start(c) { for (const part of ['ob', 'sah']) c.enqueue(Buffer.from(part)); c.close() } })
+    await download('', join(temp, dir), file, async () => new Response(body, { headers }), (percent) => seen.push(percent))
+    return seen
+  }
+  assert.deepEqual(await progress('a', { 'content-length': '5' }), [0, 40, 100])
+  assert.deepEqual(await progress('b', {}), [undefined, undefined, undefined])
+}))
+
 test('výměna aplikace, při chybě zůstane původní', { skip: process.platform !== 'darwin' }, inTemp(async (dir) => {
   const app = join(dir, 'pdfii.app')
   const fresh = join(dir, '.pdfii-update', 'pdfii.app')

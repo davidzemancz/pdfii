@@ -9,16 +9,25 @@ test('uložení přepíše původní soubor, ale ne jeho mezitím změněnou ver
   const path = join(dir, 'smlouva.pdf')
   const bytes = new Uint8Array(Buffer.from('původní'))
   writeFileSync(path, bytes)
-  await saveFile(path, new Uint8Array(Buffer.from('podepsaný')), { path, bytes })
+  await saveFile(path, new Uint8Array(Buffer.from('podepsaný')), { path, bytes }, true)
   assert.equal(readFileSync(path, 'utf8'), 'podepsaný')
-  await assert.rejects(saveFile(path, bytes, { path, bytes }), /změnil/)
+  await assert.rejects(saveFile(path, bytes, { path, bytes }, true), /změnil/)
   assert.equal(readFileSync(path, 'utf8'), 'podepsaný')
   assert.deepEqual(readdirSync(dir), ['smlouva.pdf'])
 }))
 
+test('bez souhlasu s přepsáním zůstane jiný soubor na místě', inTemp(async (dir) => {
+  const opened = { path: join(dir, 'a.pdf'), bytes: new Uint8Array() }
+  const target = join(dir, 'b.pdf')
+  await saveFile(target, new Uint8Array(Buffer.from('první')), opened, false)
+  await assert.rejects(saveFile(target, new Uint8Array(Buffer.from('druhý')), opened, false), /už existuje/)
+  assert.equal(readFileSync(target, 'utf8'), 'první')
+  assert.deepEqual(readdirSync(dir), ['b.pdf'])
+}))
+
 test('neúspěšné uložení vysvětlí důvod česky', inTemp(async (dir) => {
   const opened = { path: join(dir, 'a.pdf'), bytes: new Uint8Array() }
-  await assert.rejects(saveFile(join(dir, 'neni', 'b.pdf'), new Uint8Array(), opened), { message: 'Dokument se nepodařilo uložit. Soubor nebo složka už neexistuje. Zkuste ho uložit jako kopii do jiné složky.' })
+  await assert.rejects(saveFile(join(dir, 'neni', 'b.pdf'), new Uint8Array(), opened, true), { message: 'Dokument se nepodařilo uložit. Soubor nebo složka už neexistuje. Zkuste ho uložit jako kopii do jiné složky.' })
 }))
 
 test('přejmenování doplní příponu a nepřepíše jiný soubor', inTemp(async (dir) => {

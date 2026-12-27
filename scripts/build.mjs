@@ -6,6 +6,7 @@ rmSync('dist', { recursive: true, force: true })
 const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }
 await Promise.all([
   build({ ...node, entryPoints: ['src/main/index.ts'], outfile: 'dist/main.cjs' }),
+  build({ ...node, entryPoints: ['src/main/cli/index.ts'], outfile: 'dist/cli.cjs' }),
   build({ ...node, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.cjs' }),
   build({ entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', bundle: true, format: 'esm', target: 'chrome140' }),
 ])
@@ -16,5 +17,7 @@ for (const d of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(`node_module
 if (process.platform === 'darwin') {
   mkdirSync('native/bin', { recursive: true })
   const arch = process.arch === 'x64' ? 'x86_64' : 'arm64'
-  execFileSync('swiftc', ['-O', '-target', `${arch}-apple-macosx13.3`, 'native/mac/certstore.swift', '-o', 'native/bin/certstore'], { stdio: 'inherit' })
+  for (const name of ['certstore', 'defaultapp']) {
+    execFileSync('swiftc', ['-O', '-target', `${arch}-apple-macosx13.3`, `native/mac/${name}.swift`, '-o', `native/bin/${name}`], { stdio: 'inherit' })
+  }
 }

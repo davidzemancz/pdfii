@@ -1,4 +1,5 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from 'pdf-lib'
+import { UserError } from '../errors.ts'
 
 const N = PDFName.of
 
@@ -55,4 +56,10 @@ export function readAllowed(doc: PDFDocument): AllowedSignature {
     if (p instanceof PDFNumber) return p.asNumber() === 1 ? 'none' : 'invisible'
   }
   return 'invisible' // výchozí úroveň podle normy je 2
+}
+
+/** Odmítne podpis, který by zneplatnil certifikační podpis autora. */
+export function checkAllowed(allowed: AllowedSignature, visible: boolean) {
+  if (allowed === 'none') throw new UserError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
+  if (allowed === 'invisible' && visible) throw new UserError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
 }

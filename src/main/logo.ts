@@ -1,12 +1,13 @@
 // Logo do viditelného podpisu. Vlastní obrázek se zmenší a uloží k nastavení aplikace.
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { nativeImage } from 'electron'
 import { UserError } from './errors.ts'
 import type { LogoChoice, LogoInfo } from '../shared.ts'
 import type { SettingsStore } from './settings.ts'
 
 const MAX = 800 // delší strana v pixelech
+
+export type LogoStore = ReturnType<typeof createLogoStore>
 
 export function createLogoStore(assets: string, userData: string, settings: SettingsStore) {
   const custom = join(userData, 'logo.png')
@@ -31,6 +32,7 @@ export function createLogoStore(assets: string, userData: string, settings: Sett
     },
     choose: (c: LogoChoice) => settings.update({ logo: c }),
     async importImage(path: string) {
+      const { nativeImage } = await import('electron') // příkazová řádka běží bez Electronu a jen čte
       let image = nativeImage.createFromBuffer(await readFile(path))
       if (image.isEmpty()) throw new UserError('Obrázek se nepodařilo načíst. Použijte PNG nebo JPEG.')
       const { width, height } = image.getSize()

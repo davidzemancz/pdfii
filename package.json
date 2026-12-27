@@ -60,6 +60,10 @@
         {
           "from": "native/bin",
           "to": "native/bin"
+        },
+        {
+          "from": "bin/pdfii",
+          "to": "bin/pdfii"
         }
       ],
       "hardenedRuntime": false
@@ -73,6 +77,10 @@
         {
           "from": "native/win",
           "to": "native/win"
+        },
+        {
+          "from": "bin/pdfii.cmd",
+          "to": "bin/pdfii.cmd"
         }
       ]
     }

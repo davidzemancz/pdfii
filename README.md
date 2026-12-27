@@ -5,6 +5,8 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 ## Co umí
 
 - Zobrazí PDF a všechny elektronické podpisy v něm, i z jiných programů.
+- Otevře víc dokumentů najednou v kartách. Mezi kartami přepínáte myší nebo klávesami Ctrl+Tab, zobrazený dokument zavře Ctrl+W (⌘W). Dokument otevřený ze systému přibude jako další karta.
+- Tažením změníte pořadí karet, přesunete kartu do jiného okna nebo ji vytažením z pruhu karet otevřete v novém. Když okno přijde o poslední kartu a není jediné, zavře se.
 - U každého podpisu zvlášť ukáže, zda je neporušený, zda po něm do souboru něco přibylo, zda je vydavatel certifikátu důvěryhodný a odkud pochází čas.
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
 - Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
@@ -16,7 +18,9 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 - Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené. Oblíbenou složku můžete také přidat sami.
 - Má světlý a tmavý vzhled. Řídí se systémem, nebo ho zvolíte v nabídce **Zobrazení > Vzhled**.
 - Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
-- Zkopíruje soubor do schránky, z nabídky **Sdílet** nebo klávesami Ctrl+C (⌘C), když není označený žádný text.
+- Podepíše dokument i z příkazové řádky, takže o podpis můžete požádat třeba Claude Code. Každý takový podpis potvrzujete v okně na obrazovce.
+- Zkopíruje soubor do schránky, z nabídky **Sdílet** nebo klávesami Ctrl+Shift+C (⇧⌘C). Když není označený žádný text, stačí Ctrl+C (⌘C).
+- Nastaví se jako výchozí aplikace pro PDF, z nabídky **PDF** (macOS) nebo **Soubor** (Windows) a z úvodní stránky. Na macOS změnu potvrdíte v dotazu systému, na Windows ji dokončíte v Nastavení, které aplikace otevře.
 
 ## Certifikát
 
@@ -28,6 +32,31 @@ Aplikace používá certifikáty se soukromým klíčem ze systémového úloži
 Tokeny a čipové karty by měly fungovat, pokud se jejich certifikát v systémovém úložišti objeví. Vyzkoušené to není.
 
 Aplikace důvěřuje stejným vydavatelům jako systém a navíc autoritám PostSignum, jejichž certifikáty má přiložené v `assets/ca`. Hlášení „Vydavatel certifikátu není důvěryhodný“ znamená, že v systému chybí kořenový certifikát vydavatele. Samotný podpis tím neplatný není. Kořenové certifikáty stahujte jen přímo od vydavatele.
+
+## Příkazová řádka a Claude
+
+Součástí aplikace je příkaz `pdfii`, který vypíše certifikáty, ukáže podpisy v dokumentu a dokument podepíše. Najdete ho tady:
+
+- **macOS:** `/Applications/PDF.app/Contents/Resources/bin/pdfii`
+- **Windows:** `%LOCALAPPDATA%\Programs\pdfii\resources\bin\pdfii.cmd`
+
+```sh
+pdfii certs
+pdfii info smlouva.pdf
+pdfii sign smlouva.pdf --at "2,340,700"   # viditelný podpis na straně 2
+```
+
+Všechny volby popisuje `pdfii --help`. Podepsaný dokument se uloží jako kopie vedle původního, pokud neurčíte jinak.
+
+Aby příkaz používal Claude Code, přidejte do souboru `~/.claude/CLAUDE.md` tento řádek (na Windows s cestou uvedenou výše):
+
+```
+PDF podepisuj příkazem /Applications/PDF.app/Contents/Resources/bin/pdfii, nejdřív si přečti jeho --help.
+```
+
+Potom stačí napsat třeba „podepiš smlouva.pdf vpravo dole na poslední straně“. Před každým podpisem se na obrazovce objeví okno s názvem dokumentu a certifikátem a podepíše se, až když ho potvrdíte. Vypnout to nejde, jinak by Claude s klíčem povoleným v Klíčence natrvalo mohl podepisovat bez vašeho vědomí.
+
+Příkaz sám nic neodesílá. Claude ale vidí, co příkaz vypíše, a obsah dokumentů, které si přečte.
 
 ## Omezení
 
@@ -45,7 +74,7 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 
 ## Aktualizace
 
-Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**.
+Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Průběh stahování ukazuje dole na úvodní stránce. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**.
 
 Na macOS musí být aplikace ve složce Aplikace. Když se nemůže vyměnit sama, nabídne ruční stažení.
 

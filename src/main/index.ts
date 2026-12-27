@@ -1,24 +1,29 @@
-import { readFile, stat } from 'node:fs/promises'
-import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron'
-import type { CertInfo, Command, LogoChoice, OpenedPdf, Result, SignRequest, UiState } from '../shared.ts'
-import { createCertStore, SigningCancelled, type StoredCert } from './certstore/index.ts'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
+import type { Command, DraggedTab, LogoChoice, OpenedPdf, Opening, Report, Result, SignRequest, UiState } from '../shared.ts'
+import { createCertStore, SigningCancelled } from './certstore/index.ts'
+import { isDefaultApp, makeDefaultApp } from './default-app.ts'
+import { createDocuments, type OpenFile } from './documents.ts'
 import { describeError, UserError } from './errors.ts'
 import { createFolders } from './folders.ts'
 import { createLogoStore } from './logo.ts'
 import { setMenu, shareItems, type MenuActions } from './menu.ts'
-import { allowsSigning, parseCert } from './pdf/cms.ts'
-import { readName } from './pdf/names.ts'
-import { signPdf } from './pdf/sign.ts'
-import { inspectPdf, type Inspection } from './pdf/verify.ts'
-import { isWritable, renameFile, saveFile } from './save.ts'
+import { exists, isFolder, isWritable, renameFile } from './save.ts'
 import { createSettings } from './settings.ts'
 import { shareFile } from './share.ts'
-import { createUpdater, RELEASES } from './update.ts'
+import { copyName, createSigning, type ListedCert, type Target } from './signing.ts'
+import { createTabDrag } from './tab-drag.ts'
+import { createUpdater, RELEASES, REPOSITORY } from './update.ts'
+import { createWindows, type AppWindow } from './windows.ts'
 
 // Nastavení zůstává ve složce s původním názvem aplikace.
 app.setPath('userData', join(app.getPath('appData'), 'pdfii'))
+
+/** Dokumenty zadané při spuštění, na Windows je tak předává systém. */
+const startFiles = process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => a.toLowerCase().endsWith('.pdf')).map((a) => resolve(a))
+// Další spuštění jen předá soubory už běžícímu oknu. Při vývoji by to místo sestavené verze ukázalo nainstalovanou.
+if (app.isPackaged && !app.requestSingleInstanceLock({ files: startFiles })) app.exit()
 
 // Bez této obsluhy by Electron ukázal anglické okno s výpisem kódu.
 process.on('uncaughtException', (e) => {
@@ -28,49 +33,59 @@ process.on('uncaughtException', (e) => {
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
 const native = join(resources, 'native')
 const assets = join(resources, 'assets')
-const store = createCertStore(native, join(assets, 'ca'))
 const settings = createSettings(app.getPath('userData'))
 const folders = createFolders(settings)
 const logos = createLogoStore(assets, app.getPath('userData'), settings)
+const signing = createSigning(assets, createCertStore(native, join(assets, 'ca')), logos)
 const rendererDir = join(__dirname, 'renderer')
 
-/** Odkaz na úvodní stránce; jiné adresy okno neotevře. */
-const AUTHOR = 'https://github.com/davidzemancz'
 const OPEN_FAILED = 'Dokument se nepodařilo otevřít.'
 const FOLDERS_FAILED = 'Seznam složek se nepodařilo uložit.'
 
-let window: BrowserWindow | undefined
-let loaded = false
-let signing = false
 let sharing = false // podržené Ctrl+C by jinak spouštělo jedno kopírování přes druhé
-let signingCerts: StoredCert[] = []
-let current: { path: string; bytes: Uint8Array } | undefined
-let pendingPath = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => a.toLowerCase().endsWith('.pdf'))
+let choosingDefault = false // systém by se ptal víckrát najednou
+let signingCerts: ListedCert[] = []
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
-/** Doplní důvěru v certifikáty a připraví dokument pro okno. */
-async function present(path: string, bytes: Uint8Array, { signatures, allowed }: Inspection): Promise<OpenedPdf> {
-  const requests = signatures.flatMap((s) => [s.certs, s.timestampCerts ?? []].map((certs) => ({ certs, time: s.time })))
-  const trust = await store.checkTrust(requests).catch(() => [])
-  return {
-    name: basename(path), bytes, allowed,
-    signatures: signatures.map(({ certs, timestampCerts, ...s }, i) => ({ ...s, trusted: trust[2 * i], timestampTrusted: trust[2 * i + 1] })),
+const documents = createDocuments<Report>(async ({ bytes }) => {
+  try {
+    return await signing.inspect(bytes)
+  } catch (e) {
+    return { allowed: 'none', signatures: [], problem: describeError(e, 'Podpisy v dokumentu se nepodařilo přečíst.') }
   }
+})
+
+/** Připraví dokument pro okno. */
+const present = ({ path, bytes, version, report }: OpenFile<Report>): OpenedPdf =>
+  ({ version, name: basename(path), folder: dirname(path), bytes, ...report })
+
+async function open(path: string): Promise<Opening> {
+  const { id, file } = await documents.open(path)
+  remember(path)
+  return { id, pdf: file && present(file) }
 }
 
-async function open(path: string): Promise<OpenedPdf> {
-  const bytes = new Uint8Array(await readFile(path))
-  if (!Buffer.from(bytes.subarray(0, 1024)).includes('%PDF-')) throw new UserError('Soubor není PDF.')
-  let opened: OpenedPdf
-  try {
-    opened = await present(path, bytes, await inspectPdf(bytes))
-  } catch (e) {
-    opened = { name: basename(path), bytes, allowed: 'none', signatures: [], problem: describeError(e, 'Podpisy v dokumentu se nepodařilo přečíst.') }
-  }
-  current = { path, bytes }
-  remember(path)
-  return opened
+let opening = Promise.resolve()
+const waiting: (AppWindow | undefined)[] = [] // požadovaná okna dokumentů, které teprve přijdou na řadu
+/** Otevře dokumenty jeden po druhém, aby karty zůstaly v pořadí, a každý hned předá oknu. Už otevřený ukáže tam, kde je. */
+function openFiles(paths: string[], wanted?: AppWindow): Promise<void> {
+  waiting.push(...paths.map(() => wanted))
+  opening = opening.then(async () => {
+    for (const path of paths) {
+      const result = await attempt(`Soubor ${basename(path)} se nepodařilo otevřít.`, () => open(path))
+      waiting.shift()
+      const target = wanted && !wanted.window.isDestroyed() ? wanted : windows.active() ?? windows.open()
+      const owner = result.ok ? windows.owner(result.value.id) ?? target : target
+      if (result.ok) {
+        owner.documents.add(result.value.id)
+        result.value.background = owner === target && waiting.includes(wanted)
+      }
+      owner.send('opened', result)
+      if (owner !== target) owner.show()
+    }
+  })
+  return opening
 }
 
 function remember(path: string) {
@@ -87,115 +102,84 @@ async function attempt<T>(failure: string, work: () => Promise<T>): Promise<Resu
   }
 }
 
-function describeCert({ id, cert: raw }: StoredCert): CertInfo {
-  const cert = parseCert(raw)
-  const now = new Date()
-  return {
-    id, ...readName(cert.subject), issuer: readName(cert.issuer).name,
-    notAfter: cert.notAfter.value.toISOString(),
-    usable: now >= cert.notBefore.value && now <= cert.notAfter.value,
-  }
-}
-
-async function listCerts(): Promise<CertInfo[]> {
-  signingCerts = (await store.list()).filter((c) => allowsSigning(parseCert(c.cert)))
-  return signingCerts.map(describeCert).sort((a, b) => Number(b.usable) - Number(a.usable) || b.notAfter.localeCompare(a.notAfter))
-}
-
 /** Kam uložit podepsaný dokument. Jen pro čtení bývají třeba přílohy otevřené z pošty. */
-async function chooseTarget(path: string, copy: boolean): Promise<string | undefined> {
+async function chooseTarget(parent: AppWindow, path: string, copy: boolean): Promise<Target | undefined> {
   const writable = await isWritable(path)
-  if (!copy && writable) return path
-  const name = copy ? `${basename(path, extname(path))}-podepsano.pdf` : basename(path)
-  const { canceled, filePath } = await dialog.showSaveDialog(window!, {
+  if (!copy && writable) return { path, replace: true }
+  const name = copy ? copyName(path) : basename(path)
+  const { canceled, filePath } = await dialog.showSaveDialog(parent.window, {
     title: 'Uložit podepsaný dokument',
     defaultPath: join(writable ? dirname(path) : app.getPath('documents'), name),
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   })
-  return canceled || !filePath ? undefined : filePath
+  if (canceled || !filePath) return undefined
+  // Na přepsání existujícího souboru se uživatele zeptal už dialog.
+  return { path: filePath, replace: await exists(filePath) }
 }
 
-/** Otevřený dokument; během práce s ním se může otevřít jiný. */
-function openDocument() {
-  if (!current) throw new UserError('Není otevřený žádný dokument.')
-  return current
-}
-
-async function sign(request: SignRequest): Promise<OpenedPdf | null> {
-  const document = openDocument()
-  const { path, bytes } = document
+async function sign(parent: AppWindow, id: number, request: SignRequest): Promise<OpenedPdf | null> {
   const chosen = signingCerts.find((c) => c.id === request.certId)
   if (!chosen) throw new UserError('Certifikát už není dostupný. Zrušte podepisování a začněte znovu.')
-  if (!describeCert(chosen).usable) throw new UserError('Certifikát právě neplatí. Vyberte jiný.')
 
-  const target = await chooseTarget(path, request.copy)
-  if (!target) return null
-
-  const signed = await signPdf(bytes, {
-    cert: chosen.cert, chain: chosen.chain, place: request.place,
-    font: new Uint8Array(await readFile(join(assets, 'NotoSans-Regular.ttf'))),
-    logo: request.place && await logos.read(),
-    sign: (data) => store.sign(chosen, data),
+  const signed = await documents.sign(id, request.version, async (document) => {
+    const target = await chooseTarget(parent, document.path, request.copy)
+    if (!target) return null
+    const other = await documents.find(target.path)
+    if (other !== undefined && other !== id) throw new UserError(`Soubor ${basename(target.path)} je otevřený v jiné kartě. Zavřete ji, nebo zvolte jiný název.`)
+    return signing.sign(document, chosen, request.place, target)
   })
-  const inspection = await inspectPdf(signed)
-  const mine = inspection.signatures.at(-1)
-  if (mine?.integrity !== 'ok' || !mine.coversWholeFile) throw new UserError('Kontrola hotového podpisu selhala, dokument nebyl uložen.')
-  await saveFile(target, signed, document)
-  current = { path: target, bytes: signed }
-  remember(target)
-  return present(target, signed, inspection)
+  if (!signed) return null
+  remember(signed.path)
+  return present(signed)
 }
 
 /** Přejmenuje otevřený soubor na disku a vrátí jeho nový název. */
-async function rename(name: string): Promise<string> {
-  const document = openDocument()
-  document.path = await renameFile(document.path, name)
-  remember(document.path)
-  return basename(document.path)
+async function rename(id: number, name: string): Promise<string> {
+  const path = await renameFile(documents.get(id).path, name)
+  documents.rename(id, path)
+  remember(path)
+  return basename(path)
 }
 
 /** Dialog začíná v zadané složce, jinak v té, ze které se naposledy vybíralo. */
-async function pickFile(setting: 'pdfFolder' | 'imageFolder', name: string, extensions: string[], folder = settings.read()[setting]): Promise<string | undefined> {
-  const { filePaths: [path] } = await dialog.showOpenDialog(window!, {
-    properties: ['openFile'], filters: [{ name, extensions }], defaultPath: folder,
+async function pickFiles(parent: AppWindow, setting: 'pdfFolder' | 'imageFolder', name: string, extensions: string[], folder = settings.read()[setting]): Promise<string[]> {
+  const { filePaths } = await dialog.showOpenDialog(parent.window, {
+    properties: setting === 'pdfFolder' ? ['openFile', 'multiSelections'] : ['openFile'], filters: [{ name, extensions }], defaultPath: folder,
   })
-  if (path) settings.remember({ [setting]: dirname(path) })
-  return path
+  if (filePaths.length) settings.remember({ [setting]: dirname(filePaths[0]) })
+  return filePaths
 }
 
-ipcMain.handle('open-dialog', (_e, folder?: string) => attempt(OPEN_FAILED, async () => {
-  if (folder && !await stat(folder).then((s) => s.isDirectory(), () => false)) {
+ipcMain.handle('open-dialog', (e, folder?: string) => attempt(OPEN_FAILED, async () => {
+  const parent = windows.of(e)!
+  if (folder && !await isFolder(folder)) {
     folders.forget(folder)
     throw new UserError(`Složka ${folder} není dostupná.`)
   }
-  const path = await pickFile('pdfFolder', 'PDF', ['pdf'], folder)
-  return path ? open(path) : null
+  await openFiles(await pickFiles(parent, 'pdfFolder', 'PDF', ['pdf'], folder), parent)
 }))
-ipcMain.handle('open-path', (_e, path: string) => attempt(OPEN_FAILED, () => open(path)))
-ipcMain.handle('rename', (_e, name: string) => attempt('Soubor se nepodařilo přejmenovat.', () => rename(name)))
+ipcMain.on('open-files', (e, paths: string[]) => openFiles(paths, windows.of(e)))
+ipcMain.handle('rename', (_e, id: number, name: string) => attempt('Soubor se nepodařilo přejmenovat.', () => rename(id, name)))
 ipcMain.handle('folders', (_e, toggle?: string) => attempt(FOLDERS_FAILED, async () => {
   if (toggle) folders.togglePin(toggle)
   return folders.list()
 }))
-ipcMain.handle('add-folder', () => attempt(FOLDERS_FAILED, async () => {
-  const { filePaths: [folder] } = await dialog.showOpenDialog(window!, {
+ipcMain.handle('add-folder', (e) => attempt(FOLDERS_FAILED, async () => {
+  const { filePaths: [folder] } = await dialog.showOpenDialog(windows.of(e)!.window, {
     properties: ['openDirectory'], buttonLabel: 'Přidat', defaultPath: settings.read().pdfFolder,
   })
   if (folder) folders.pin(folder)
   return folders.list()
 }))
-ipcMain.handle('certificates', () => attempt('Certifikáty se nepodařilo načíst.', listCerts))
-ipcMain.handle('sign', async (_e, request: SignRequest) => {
-  signing = true
-  const result = await attempt('Dokument se nepodařilo podepsat.', () => sign(request))
-  signing = false
-  setImmediate(openPending) // až po odeslání výsledku
-  return result
-})
+ipcMain.handle('certificates', () => attempt('Certifikáty se nepodařilo načíst.', async () => {
+  signingCerts = await signing.listCerts()
+  return signingCerts.map((c) => c.info)
+}))
+ipcMain.handle('sign', (e, id: number, request: SignRequest) => attempt('Dokument se nepodařilo podepsat.', () => sign(windows.of(e)!, id, request)))
 
-ipcMain.handle('logo', (_e, choice?: LogoChoice | 'pick') => attempt('Logo se nepodařilo načíst.', async () => {
+ipcMain.handle('logo', (e, choice?: LogoChoice | 'pick') => attempt('Logo se nepodařilo načíst.', async () => {
   if (choice === 'pick') {
-    const path = await pickFile('imageFolder', 'Obrázky', ['png', 'jpg', 'jpeg'])
+    const [path] = await pickFiles(windows.of(e)!, 'imageFolder', 'Obrázky', ['png', 'jpg', 'jpeg'])
     if (path) await logos.importImage(path)
   } else if (choice) logos.choose(choice)
   return logos.info()
@@ -209,96 +193,132 @@ const updater = createUpdater({
       detail: `Aplikace se nemohla aktualizovat sama. Stáhněte novou verzi a ${process.platform === 'darwin' ? 'přesuňte ji do složky Aplikace' : 'spusťte instalátor'}.`,
       buttons: ['Stáhnout', 'Později'], defaultId: 0, cancelId: 1,
     }
-    const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
+    const parent = windows.active()?.window
+    const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
     if (response === 0) void shell.openExternal(`${RELEASES}/latest`)
   },
-  onReady: announceUpdate,
+  onChange: (state) => windows.broadcast('update', state),
 })
-/** Nová verze může být připravená dřív než okno, proto se volá i po jeho načtení. */
-function announceUpdate() {
-  if (loaded && updater.readyVersion()) window?.webContents.send('update', updater.readyVersion())
-}
 ipcMain.on('restart', () => {
-  if (signing) return
+  if (documents.isSigning()) return
   updater.restartAfterInstall()
   app.quit()
 })
 
+/** Podle toho úvodní stránka nabídne nastavení výchozí aplikace. Když to nejde zjistit, nenabídne ho. */
+async function announceDefault() {
+  if (!app.isPackaged) return
+  try {
+    windows.broadcast('default-app', await isDefaultApp(native))
+  } catch (e) {
+    console.error('Výchozí aplikace:', e)
+  }
+}
+
 const actions: MenuActions = {
   autoUpdate: updater.enabled,
   setAutoUpdate: updater.setEnabled,
+  makeDefault: async () => {
+    if (choosingDefault) return
+    choosingDefault = true
+    const result = await attempt('Výchozí aplikaci se nepodařilo nastavit.', () => makeDefaultApp(native, shell.openExternal))
+    choosingDefault = false
+    windows.active()?.send('notice', result.ok ? result.value : result.error, result.ok)
+    void announceDefault()
+    if (process.platform === 'win32') windows.active()?.window.once('focus', announceDefault) // vybírá se až v Nastavení
+  },
   theme: () => settings.read().theme ?? 'system',
   setTheme: (theme) => {
     settings.update({ theme })
     nativeTheme.themeSource = theme
   },
-  command: (command: Command) => window?.webContents.send('command', command),
+  command: (command: Command) => windows.active()?.send('command', command),
   share: async (target) => {
-    if (!current || sharing) return
-    const { path } = current
+    const shown = windows.active()
+    const id = shown?.state.document
+    if (!shown || id === undefined || sharing) return
     sharing = true
-    const result = await attempt('Dokument se nepodařilo sdílet.', () => shareFile(native, target, path))
+    const result = await attempt('Dokument se nepodařilo sdílet.', async () => shareFile(native, target, documents.get(id).path))
     sharing = false
     const text = result.ok ? result.value : result.error
-    if (text) window?.webContents.send('notice', text, result.ok)
+    if (text) shown.send('notice', text, result.ok)
   },
 }
-ipcMain.on('share-menu', () => { if (current) Menu.buildFromTemplate(shareItems(actions.share)).popup({ window }) })
-ipcMain.on('close', () => { current = undefined })
+ipcMain.on('share-menu', (e) => Menu.buildFromTemplate(shareItems(actions.share)).popup({ window: windows.of(e)?.window }))
 ipcMain.on('copy-file', () => actions.share('copy'))
-ipcMain.on('state', (_e, state: UiState) => setMenu(state, actions))
+ipcMain.on('make-default', () => actions.makeDefault())
+ipcMain.on('state', (e, state: UiState) => windows.setState(windows.of(e), state))
 
-/** Soubor od systému počká, dokud se okno nenačte nebo neskončí podepisování. */
-async function openFromSystem(path: string) {
-  if (!window || !loaded || signing) {
-    pendingPath = path
-    if (!window && app.isReady()) createWindow()
-    return
-  }
-  window.webContents.send('opened', await attempt(OPEN_FAILED, () => open(path)))
+// --- Okna a karty ------------------------------------------------------------
+
+const windows = createWindows({
+  create: createWindow,
+  onActive: (state) => setMenu(state, actions),
+  onClosed: (ids) => { for (const id of ids) documents.close(id) },
+})
+
+ipcMain.on('close', (e, id: number) => {
+  documents.close(id)
+  windows.remove(windows.of(e), id)
+})
+
+function moveTab({ id, view }: DraggedTab, from: AppWindow, to: AppWindow, index?: number) {
+  if (!from.documents.has(id)) return // uživatel ji mezitím zavřel
+  const result: Result<Opening> = { ok: true, value: { id, pdf: present(documents.get(id)), view, index } }
+  from.send('release', id)
+  to.send('opened', result)
+  to.documents.add(id)
+  windows.remove(from, id)
 }
 
-function openPending() {
-  const path = pendingPath
-  pendingPath = undefined
-  if (path) void openFromSystem(path)
+const tabDrag = createTabDrag({
+  windows: windows.all, cursor: () => screen.getCursorScreenPoint(), add: windows.add, move: moveTab,
+  prepare: (size) => windows.prepare({ ...size, show: false }),
+})
+ipcMain.on('drag-tab', (e, tab: DraggedTab) => {
+  const from = windows.of(e)
+  if (from) tabDrag.start(from, tab)
+})
+ipcMain.on('end-tab-drag', (_e, cancelled: boolean) => tabDrag.end(cancelled))
+
+/** Soubory od systému přibudou jako karty v okně, se kterým uživatel pracoval naposledy. */
+function openFromSystem(paths: string[]) {
+  windows.active()?.show()
+  void openFiles(paths)
 }
 
 /** Barva okna, než se načte stránka; stejná jako --bg ve style.css. */
 const background = () => (nativeTheme.shouldUseDarkColors ? '#1d1f23' : '#f4f5f7')
-nativeTheme.on('updated', () => window?.setBackgroundColor(background()))
+nativeTheme.on('updated', () => windows.all().forEach((w) => w.window.setBackgroundColor(background())))
 
-function createWindow() {
-  window = new BrowserWindow({
-    width: 1200, height: 860, minWidth: 760, minHeight: 500, title: app.name, backgroundColor: background(),
+function createWindow(options?: BrowserWindowConstructorOptions): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1200, height: 860, ...options, minWidth: 760, minHeight: 500, title: app.name, backgroundColor: background(),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === AUTHOR) void shell.openExternal(url)
+    if (url === REPOSITORY) void shell.openExternal(url) // odkaz na úvodní stránce
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (e) => e.preventDefault())
-  window.webContents.on('did-finish-load', () => {
-    loaded = true
-    openPending()
-    announceUpdate()
-  })
-  window.on('closed', () => { window = undefined; current = undefined; loaded = false })
   void window.loadURL('app://pdfii/index.html')
+  return window
 }
 
-app.on('open-file', (e, path) => { e.preventDefault(); void openFromSystem(path) })
+app.on('open-file', (e, path) => { e.preventDefault(); openFromSystem([path]) })
+app.on('second-instance', (_e, _argv, _folder, data) => openFromSystem((data as { files: string[] }).files))
 app.on('window-all-closed', () => app.quit())
 app.on('quit', updater.install)
-void app.whenReady().then(() => {
+opening = app.whenReady().then(() => {
   protocol.handle('app', (request) => {
     const file = resolve(rendererDir, `.${decodeURIComponent(new URL(request.url).pathname)}`)
     if (!file.startsWith(rendererDir + sep)) return new Response(null, { status: 403 })
     return net.fetch(pathToFileURL(file).href)
   })
   nativeTheme.themeSource = actions.theme()
-  setMenu({ document: false, canSign: false, busy: false }, actions)
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
-  createWindow()
+  windows.open()
+  void announceDefault()
   void updater.check()
 })
+void openFiles(startFiles)

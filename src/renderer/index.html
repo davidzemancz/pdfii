@@ -7,19 +7,15 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <nav id="tabs" aria-label="Otevřené dokumenty" hidden></nav>
   <header>
-    <button id="open">Otevřít</button>
-    <button id="close" hidden>Zavřít</button>
+    <button id="open"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 13V3h4.5l1.5 2h6v2M1.5 13l2.2-6h11l-2.2 6z"/></svg>Otevřít</button>
+    <button id="close" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Zavřít</button>
     <div id="name"><button id="file" title="Přejmenovat" hidden></button><input id="rename" aria-label="Nový název souboru" spellcheck="false" autocomplete="off" hidden></div>
     <output id="page-count" hidden></output>
-    <div id="zoom" hidden>
-      <button id="zoom-out" aria-label="Zmenšit">−</button>
-      <output id="zoom-value"></output>
-      <button id="zoom-in" aria-label="Zvětšit">+</button>
-    </div>
     <button id="find" title="Hledat" aria-label="Hledat" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zM10.3 10.3l4 4"/></svg></button>
-    <button id="share" disabled>Sdílet</button>
-    <button id="sign" class="primary" disabled>Podepsat</button>
+    <button id="share" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V1.5M5 4.5l3-3 3 3M5 7H3v7.5h10V7h-2"/></svg>Sdílet</button>
+    <button id="sign" class="primary" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14l.8-3.3 8.4-8.4 2.5 2.5-8.4 8.4zM9.5 4l2.5 2.5M9.5 14.2H14"/></svg>Podepsat</button>
   </header>
   <div id="update" role="status" hidden><span></span><button id="restart">Restartovat</button><button id="later" aria-label="Zavřít">×</button></div>
   <div id="find-bar" role="search" hidden>
@@ -30,20 +26,22 @@
     <button id="find-close" aria-label="Zavřít hledání">×</button>
   </div>
   <main>
-    <nav id="thumbs" aria-label="Strany" hidden></nav>
     <div id="viewer" tabindex="0">
       <div id="empty">
         <h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p>
         <section id="pinned"><button id="add-folder" class="link">Přidat složku</button><h2>Oblíbené složky</h2><ul></ul></section>
         <section id="recent" hidden><h2>Poslední složky</h2><ul></ul></section>
-        <footer><a class="link" href="https://github.com/davidzemancz" target="_blank">github.com/davidzemancz</a></footer>
+        <footer>
+          <p id="downloading" hidden></p>
+          <button id="make-default" class="link" hidden>Nastavit jako výchozí pro PDF</button>
+          <a class="link" href="https://github.com/davidzemancz/pdfii" target="_blank">github.com/davidzemancz/pdfii</a>
+        </footer>
         <template id="folder"><li>
           <button class="folder"><span class="link"></span><span class="muted"></span></button>
           <button class="pin"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1.5h6M6 1.5v5l-2.5 3h9L10 6.5v-5M8 9.5v5"/></svg></button>
         </li></template>
       </div>
       <div id="revision" hidden><span></span><button>Zpět na aktuální verzi</button></div>
-      <div id="pages"></div>
     </div>
     <div id="sizer" role="separator" aria-orientation="vertical" aria-label="Šířka panelu s podpisy" tabindex="0" hidden></div>
     <aside id="side" hidden>

@@ -10,6 +10,7 @@ import { powershell } from '../powershell.ts'
 export interface StoredCert { id: string; cert: Uint8Array; chain: Uint8Array[] }
 export interface TrustRequest { certs: Uint8Array[]; time?: string }
 export class SigningCancelled extends UserError {}
+export type CertStore = ReturnType<typeof createCertStore>
 
 const b64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 const toB64 = (b: Uint8Array) => Buffer.from(b).toString('base64')

@@ -1,18 +1,16 @@
 // Předání souboru jiné aplikaci. Nic se neodesílá samo, příjemce vybírá uživatel.
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
-import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { shell } from 'electron'
 import { failWith } from './errors.ts'
-import { powershell } from './powershell.ts'
+import { runPowershell } from './powershell.ts'
 
 export type ShareTarget = 'whatsapp' | 'email' | 'copy'
 const run = promisify(execFile)
 const mac = process.platform === 'darwin'
 
-const windows = (dir: string, command: 'copy' | 'outlook', path: string) =>
-  run(...powershell(join(dir, 'win', 'share.ps1'), command, path), { windowsHide: true, timeout: 30_000 })
+const windows = (dir: string, command: 'copy' | 'outlook', path: string) => runPowershell(dir, 'share', command, path)
 
 /** Vloží do schránky soubor, ne jeho text. */
 async function copyFile(dir: string, path: string) {

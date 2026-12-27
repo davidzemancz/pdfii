@@ -4,7 +4,8 @@ import { buildCms, parseCert, sha256, type Sign } from './cms.ts'
 import { UserError } from '../errors.ts'
 import { IncrementalUpdate, latin1 } from './incremental.ts'
 import { readName } from './names.ts'
-import { listFields, readAllowed } from './fields.ts'
+import { checkAllowed, listFields, readAllowed } from './fields.ts'
+import { rotationOf } from './pages.ts'
 
 /** Umístění viditelného podpisu v souřadnicích PDF. */
 export interface Placement { page: number; rect: [number, number, number, number] }
@@ -43,9 +44,7 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
   const { doc, catalog } = update
   const { context } = doc
 
-  const allowed = readAllowed(doc)
-  if (allowed === 'none') throw new UserError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
-  if (allowed === 'invisible' && place) throw new UserError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
+  checkAllowed(readAllowed(doc), !!place)
 
   const subject = readName(parseCert(cert).subject)
   const page = doc.getPages()[place?.page ?? 0]
@@ -57,7 +56,7 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
     doc.registerFontkit(fontkit as any)
     const font = await doc.embedFont(options.font, { subset: true })
     const logo = options.logo && await doc.embedPng(options.logo)
-    ap = appearance(update, font, logo, lines, place.rect, ((page.getRotation().angle % 360) + 360) % 360)
+    ap = appearance(update, font, logo, lines, place.rect, rotationOf(page))
     await font.embed()
     await logo?.embed()
   }

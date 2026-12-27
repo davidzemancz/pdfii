@@ -46,6 +46,11 @@ jobs:
       - run: npm test
         timeout-minutes: 3
       - run: npx electron-builder --publish never
+      - name: Příkazová řádka ze zabalené aplikace
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then cli=release/mac-arm64/PDF.app/Contents/Resources/bin/pdfii; else cli=release/win-unpacked/resources/bin/pdfii.cmd; fi
+          "$cli" info test/fixtures/doctst.pdf | grep '"pages": 2'
       - name: Balíček aktualizace (macOS)
         if: runner.os == 'macOS'
         # Verze 0.1.0 v něm hledá aplikaci pod původním názvem pdfii.app.
@@ -72,6 +77,7 @@ jobs:
           taskkill //F //IM PDF.exe
           ls -l "$dir/PDF.exe" "$menu/PDF.lnk"
           [ ! -e "$dir/pdfii.exe" ] && [ ! -e "$menu/pdfii.lnk" ]
+          reg query 'HKCU\Software\RegisteredApplications' //v PDF # je v Nastavení mezi výchozími aplikacemi
       - uses: actions/upload-artifact@v4
         with:
           name: pdfii-${{ runner.os }}

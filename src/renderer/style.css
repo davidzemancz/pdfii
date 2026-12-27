@@ -8,6 +8,15 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
 header { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#tabs { flex: none; display: flex; gap: 4px; padding: 6px 14px 0; overflow-x: auto; scrollbar-width: none; }
+.tab { flex: 0 1 220px; min-width: 110px; display: flex; align-items: center; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--muted); }
+.tab:hover { background: light-dark(#e6e9ee, #24272c); }
+.tab:has([aria-current]) { background: var(--panel); border-color: var(--line); color: var(--text); }
+.tab.ghost { display: block; padding: 6px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--panel); border-color: var(--line); color: var(--text); opacity: .7; }
+.tab button { border: 0; background: none; }
+.tab-name { flex: 1; min-width: 0; padding: 6px 0 6px 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-close { padding: 4px 8px; font-size: 16px; line-height: 1; }
+.tab :focus-visible { outline-offset: -2px; }
 #name { flex: 1; min-width: 0; }
 #rename, #query { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 #file, #rename { font-weight: 600; padding: 6px 8px; }
@@ -15,8 +24,6 @@ header { display: flex; align-items: center; gap: 12px; padding: 10px 14px; back
 #file:disabled { opacity: 1; }
 #rename { width: 100%; }
 #page-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
-#zoom { display: flex; align-items: center; gap: 6px; }
-#zoom-value { width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 button, select { font: inherit; color: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 button:not(:disabled) { cursor: pointer; }
 button:not(:disabled):hover { border-color: var(--muted); }
@@ -27,7 +34,14 @@ button.link { padding: 0; border: 0; background: none; text-align: left; }
 :focus-visible { outline: 2px solid #4b83e0; outline-offset: 2px; }
 #update { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: light-dark(#e3ecfb, #24344f); border-bottom: 1px solid var(--line); }
 #update span { flex: 1; }
-#find svg { display: block; width: 16px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+header > button { display: flex; align-items: center; gap: 7px; }
+header > button:not(.primary) { background: color-mix(in srgb, var(--tone) 12%, var(--panel)); border-color: color-mix(in srgb, var(--tone) 40%, var(--line)); }
+header > button:not(.primary, :disabled):hover { border-color: var(--tone); }
+header svg { width: 16px; height: 21px; fill: none; stroke: var(--tone, currentColor); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#open { --tone: light-dark(#2563c9, #82b1ff); }
+#close { --tone: light-dark(#c0392b, #ff9d94); }
+#find { --tone: light-dark(#7a45c4, #c6a8ff); }
+#share { --tone: light-dark(#1c7a48, #7fd3a0); }
 #find-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
 #query { flex: 0 1 320px; min-width: 0; }
 #found { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -47,7 +61,8 @@ main { flex: 1; display: flex; min-height: 0; }
 #empty section { width: min(440px, 100vw - 60px); margin-top: 28px; text-align: left; }
 #empty h2 { margin: 0 0 4px; color: var(--text); }
 #add-folder { float: right; }
-#empty footer { margin-top: auto; padding-top: 28px; }
+#empty footer { display: grid; justify-items: center; gap: 6px; margin-top: auto; padding-top: 28px; }
+#downloading { font-variant-numeric: tabular-nums; }
 #empty ul { list-style: none; margin: 0; padding: 0; }
 #empty li { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); }
 #empty li button { border: 0; background: none; }
@@ -59,6 +74,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .pin svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
 #pinned .pin { color: light-dark(#1f4d99, #9dbdf5); }
 #pinned .pin svg { fill: currentColor; }
+#failure { margin: 40px auto; text-align: center; color: var(--muted); }
 #pages { width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .page { position: relative; scroll-margin-top: 20px; background: #fff; box-shadow: 0 1px 4px #0004; }
 .page canvas { display: block; width: 100%; height: 100%; }

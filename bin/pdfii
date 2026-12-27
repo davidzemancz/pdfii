@@ -1,0 +1,4 @@
+#!/bin/sh
+# Příkazová řádka aplikace. Electron v ní běží jen jako Node.js, bez okna.
+contents=$(dirname "$(readlink -f "$0")")/../..
+ELECTRON_RUN_AS_NODE=1 exec "$contents/MacOS/PDF" "$contents/Resources/app.asar/dist/cli.cjs" "$@"
