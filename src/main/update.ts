@@ -1,6 +1,6 @@
 // Aktualizace z GitHub Releases. Instalátory nejsou podepsané vývojářským certifikátem,
 // proto pravost nové verze zaručuje podpis seznamu souborů naším klíčem (scripts/release.mjs).
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
 import { createReadStream, createWriteStream, renameSync } from 'node:fs'
 import { mkdir, rename, rm } from 'node:fs/promises'
@@ -95,7 +95,7 @@ export function swap(app: string, fresh: string) {
 /** Spustí skript, který počká na konec procesu `pid` a potichu nainstaluje novou verzi. */
 export function installOnWindows(native: string, installer: string, pid: number) {
   const [command, args] = powershell(join(native, 'win', 'update.ps1'), installer, String(pid))
-  spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref()
+  execFileSync(command, args, { stdio: 'ignore', windowsHide: true, timeout: 30_000 }) // skript se hned vrátí, čeká na pozadí
 }
 
 interface UpdaterOptions {

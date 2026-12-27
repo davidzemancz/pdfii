@@ -155,7 +155,7 @@ const updater = createUpdater({
   offerDownload: async (version) => {
     const options = {
       message: `Je k dispozici pdfii ${version}`,
-      detail: 'Aplikace se nemohla aktualizovat sama. Stáhněte novou verzi a přesuňte ji do složky Aplikace.',
+      detail: `Aplikace se nemohla aktualizovat sama. Stáhněte novou verzi a ${process.platform === 'darwin' ? 'přesuňte ji do složky Aplikace' : 'spusťte instalátor'}.`,
       buttons: ['Stáhnout', 'Později'], defaultId: 0, cancelId: 1,
     }
     const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
