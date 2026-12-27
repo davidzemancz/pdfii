@@ -151,7 +151,7 @@ ipcMain.handle('logo', (_e, choice?: LogoChoice | 'pick') => attempt(async () =>
 }))
 
 const updater = createUpdater({
-  version: app.getVersion(), dir: join(app.getPath('userData'), 'update'), native, settings, fetch: (url) => net.fetch(url),
+  version: app.getVersion(), packaged: app.isPackaged, dir: join(app.getPath('userData'), 'update'), native, settings, fetch: (url) => net.fetch(url),
   offerDownload: async (version) => {
     const options = {
       message: `Je k dispozici pdfii ${version}`,
@@ -221,5 +221,5 @@ void app.whenReady().then(() => {
   setMenu({ document: false, canSign: false, busy: false }, actions)
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
   createWindow()
-  if (app.isPackaged) void updater.check()
+  void updater.check()
 })

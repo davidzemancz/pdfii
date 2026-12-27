@@ -46,6 +46,16 @@ jobs:
       - run: npm test
         timeout-minutes: 3
       - run: npx electron-builder --publish never
+      - name: Tichá instalace aktualizace (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          app="$LOCALAPPDATA/Programs/pdfii/pdfii.exe"
+          # Jako při ukončení aplikace: proces, na který skript čeká, hned po jeho spuštění skončí.
+          node -e "import('./src/main/update.ts').then((u) => u.installOnWindows('native', require('path').resolve(process.argv[1]), process.pid))" release/*.exe
+          for _ in $(seq 60); do [ -f "$app" ] && break; sleep 2; done
+          ls -l "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: pdfii-${{ runner.os }}

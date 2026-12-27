@@ -92,8 +92,16 @@ export function swap(app: string, fresh: string) {
   spawn('/bin/rm', ['-rf', dirname(fresh)], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
 }
 
+/** Spustí skript, který počká na konec procesu `pid` a potichu nainstaluje novou verzi. */
+export function installOnWindows(native: string, installer: string, pid: number) {
+  const [command, args] = powershell(join(native, 'win', 'update.ps1'), installer, String(pid))
+  spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref()
+}
+
 interface UpdaterOptions {
   version: string
+  /** Při vývoji by se místo aplikace vyměnil Electron v node_modules. */
+  packaged: boolean
   /** Složka pro stažené soubory. */
   dir: string
   native: string
@@ -104,7 +112,7 @@ interface UpdaterOptions {
 }
 
 /** Novou verzi stáhne na pozadí při `check`, nainstaluje ji až `install` při ukončení aplikace. */
-export function createUpdater({ version, dir, native, settings, fetch, offerDownload }: UpdaterOptions) {
+export function createUpdater({ version, packaged, dir, native, settings, fetch, offerDownload }: UpdaterOptions) {
   const mac = process.platform === 'darwin'
   const app = dirname(dirname(dirname(process.execPath)))
   let checked = false
@@ -126,13 +134,12 @@ export function createUpdater({ version, dir, native, settings, fetch, offerDown
       const fresh = await unpack(path, app)
       ready = { version: latest.version, install: () => swap(app, fresh) }
     } else {
-      const [command, args] = powershell(join(native, 'win', 'update.ps1'), path, String(process.pid))
-      ready = { version: latest.version, install: () => spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref() }
+      ready = { version: latest.version, install: () => installOnWindows(native, path, process.pid) }
     }
   }
 
   async function check() {
-    if (checked || !enabled()) return
+    if (!packaged || checked || !enabled()) return
     checked = true
     try {
       await prepare()
