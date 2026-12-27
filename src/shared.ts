@@ -32,13 +32,19 @@ export interface Api {
   openFile(file: File): Promise<Result<OpenedPdf | null>>
   /** Vrátí seznam složek; zadanou složku předtím připne nebo odepne. */
   folders(toggle?: string): Promise<Result<Folders>>
+  /** Nechá vybrat složku a připne ji. */
+  addFolder(): Promise<Result<Folders>>
   certificates(): Promise<Result<CertInfo[]>>
   sign(request: SignRequest): Promise<Result<OpenedPdf | null>>
   /** Bez volby jen vrátí současné logo, `pick` nechá vybrat obrázek. */
   logo(choice?: LogoChoice | 'pick'): Promise<Result<LogoInfo>>
   shareMenu(): void
+  /** Nainstaluje staženou verzi a znovu aplikaci spustí. */
+  restart(): void
   setState(state: UiState): void
   onCommand(callback: (command: Command) => void): void
   onNotice(callback: (text: string, info: boolean) => void): void
+  /** Nová verze je stažená. */
+  onUpdate(callback: (version: string) => void): void
   onOpened(callback: (result: Result<OpenedPdf | null>) => void): void
 }

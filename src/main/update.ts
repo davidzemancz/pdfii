@@ -94,15 +94,28 @@ export function swap(app: string, fresh: string) {
   spawn('/bin/rm', ['-rf', dirname(fresh)], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
 }
 
-/** Aktualizace nechává aplikaci její název souboru; ten původní se tu změní na současný. */
-export function renameOld(app: string) {
-  if (basename(app) !== OLD_NAME) return
-  try { renameSync(app, join(dirname(app), 'PDF.app')) } catch (e) { console.error('Přejmenování:', e) } // třeba už tam jedna je
+/** Aktualizace nechává aplikaci její název souboru; ten původní se tu změní na současný. Vrátí výslednou cestu. */
+export function renameOld(app: string): string {
+  if (basename(app) !== OLD_NAME) return app
+  const renamed = join(dirname(app), 'PDF.app')
+  try {
+    renameSync(app, renamed)
+    return renamed
+  } catch (e) { // třeba už tam jedna je
+    console.error('Přejmenování:', e)
+    return app
+  }
 }
 
-/** Spustí skript, který počká na konec procesu `pid` a potichu nainstaluje novou verzi. */
-export function installOnWindows(native: string, installer: string, pid: number) {
-  const [command, args] = powershell(join(native, 'win', 'update.ps1'), installer, String(pid))
+/** Otevře aplikaci, až skončí proces `pid`. */
+function openAfterExit(app: string, pid: number) {
+  const script = 'while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open "$2"'
+  spawn('/bin/sh', ['-c', script, 'sh', String(pid), app], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
+}
+
+/** Spustí skript, který počká na konec procesu `pid`, potichu nainstaluje novou verzi a na přání ji spustí. */
+export function installOnWindows(native: string, installer: string, pid: number, restart: boolean) {
+  const [command, args] = powershell(join(native, 'win', 'update.ps1'), installer, String(pid), ...(restart ? ['-Restart'] : []))
   execFileSync(command, args, { stdio: 'ignore', windowsHide: true, timeout: 30_000 }) // skript se hned vrátí, čeká na pozadí
 }
 
@@ -117,13 +130,16 @@ interface UpdaterOptions {
   fetch: Fetch
   /** Nabídne ruční stažení, když se aplikace nemůže vyměnit sama. */
   offerDownload(version: string): void
+  /** Nová verze je stažená a čeká na ukončení aplikace. */
+  onReady(): void
 }
 
 /** Novou verzi stáhne na pozadí při `check`, nainstaluje ji až `install` při ukončení aplikace. */
-export function createUpdater({ version, packaged, dir, native, settings, fetch, offerDownload }: UpdaterOptions) {
+export function createUpdater({ version, packaged, dir, native, settings, fetch, offerDownload, onReady }: UpdaterOptions) {
   const mac = process.platform === 'darwin'
   const app = dirname(dirname(dirname(process.execPath)))
   let checked = false
+  let restart = false
   let ready: { version: string; install: () => void } | undefined
   const enabled = () => settings.read().autoUpdate ?? true
 
@@ -142,8 +158,9 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
       const fresh = await unpack(path, app)
       ready = { version: latest.version, install: () => swap(app, fresh) }
     } else {
-      ready = { version: latest.version, install: () => installOnWindows(native, path, process.pid) }
+      ready = { version: latest.version, install: () => installOnWindows(native, path, process.pid, restart) }
     }
+    onReady()
   }
 
   async function check() {
@@ -163,8 +180,11 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
       settings.update({ autoUpdate: on })
       void check()
     },
+    readyVersion: () => ready?.version,
+    /** Po ukončení se nová verze nainstaluje a hned spustí. */
+    restartAfterInstall() { restart = true },
     install() {
-      if (ready && enabled()) {
+      if (ready && (enabled() || restart)) {
         try {
           ready.install()
         } catch (e) {
@@ -172,7 +192,9 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
           settings.update({ failedUpdate: ready.version })
         }
       }
-      if (mac && packaged) renameOld(app)
+      if (!mac || !packaged) return
+      const current = renameOld(app)
+      if (restart) openAfterExit(current, process.pid)
     },
   }
 }

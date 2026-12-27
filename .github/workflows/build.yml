@@ -65,8 +65,11 @@ jobs:
           MSYS_NO_PATHCONV=1 "$RUNNER_TEMP"/old/*.exe /S
           ls -l "$dir/pdfii.exe" "$menu/pdfii.lnk"
           # Jako při ukončení aplikace: proces, na který skript čeká, hned po jeho spuštění skončí.
-          node -e "import('./src/main/update.ts').then((u) => u.installOnWindows('native', require('path').resolve(process.argv[1]), process.pid))" release/*.exe
-          for _ in $(seq 30); do [ -f "$menu/PDF.lnk" ] && break; sleep 2; done
+          node -e "import('./src/main/update.ts').then((u) => u.installOnWindows('native', require('path').resolve(process.argv[1]), process.pid, true))" release/*.exe
+          running() { tasklist //FI "IMAGENAME eq PDF.exe" | grep PDF.exe; }
+          for _ in $(seq 30); do running && break; sleep 2; done
+          running # nová verze se po instalaci sama spustila
+          taskkill //F //IM PDF.exe
           ls -l "$dir/PDF.exe" "$menu/PDF.lnk"
           [ ! -e "$dir/pdfii.exe" ] && [ ! -e "$menu/pdfii.lnk" ]
       - uses: actions/upload-artifact@v4

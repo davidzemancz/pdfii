@@ -49,9 +49,9 @@ test('výměna aplikace, při chybě zůstane původní', { skip: process.platfo
   assert.equal(readFileSync(join(app, 'verze'), 'utf8'), fresh)
   for (let i = 0; i < 50 && existsSync(join(dir, '.pdfii-update')); i++) await setTimeout(100) // maže se na pozadí
   assert.ok(!existsSync(join(dir, '.pdfii-update')))
-  renameOld(app)
+  assert.equal(renameOld(app), join(dir, 'PDF.app'))
   assert.equal(readFileSync(join(dir, 'PDF.app', 'verze'), 'utf8'), fresh)
   make(app)
-  renameOld(app) // dvě verze vedle sebe: žádnou nepřepíše
+  assert.equal(renameOld(app), app) // dvě verze vedle sebe: žádnou nepřepíše
   assert.ok(existsSync(app))
 }))

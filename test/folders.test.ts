@@ -16,7 +16,8 @@ test('poslední složky: nejnovější první, bez opakování a s omezeným po�
 test('připnutá složka není mezi posledními a po odepnutí se tam vrátí', inTemp((dir) => {
   const folders = createFolders(createSettings(dir))
   for (const name of ['a', 'b']) folders.remember(join(name, 'smlouva.pdf'))
-  folders.togglePin('a')
+  folders.pin('a')
+  folders.pin('a')
   folders.remember(join('a', 'smlouva.pdf'))
   folders.forget('a')
   assert.deepEqual(createFolders(createSettings(dir)).list(), { pinned: ['a'], recent: ['b'] })

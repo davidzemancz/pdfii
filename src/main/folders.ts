@@ -29,6 +29,10 @@ export function createFolders(settings: SettingsStore) {
     },
     /** Zapomene poslední složku, oblíbenou nechá. */
     forget: (folder: string) => setRecent(without(list().recent, folder)),
+    /** Připne složku mezi oblíbené. */
+    pin(folder: string) {
+      if (!list().pinned.includes(folder)) this.togglePin(folder)
+    },
     /** Připne složku mezi oblíbené, připnutou vrátí mezi poslední. */
     togglePin(folder: string) {
       const { pinned, recent } = list()

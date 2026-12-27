@@ -151,6 +151,13 @@ ipcMain.handle('folders', (_e, toggle?: string) => attempt(async () => {
   if (toggle) folders.togglePin(toggle)
   return folders.list()
 }))
+ipcMain.handle('add-folder', () => attempt(async () => {
+  const { filePaths: [folder] } = await dialog.showOpenDialog(window!, {
+    properties: ['openDirectory'], buttonLabel: 'Přidat', defaultPath: settings.read().pdfFolder,
+  })
+  if (folder) folders.pin(folder)
+  return folders.list()
+}))
 ipcMain.handle('certificates', () => attempt(listCerts))
 ipcMain.handle('sign', async (_e, request: SignRequest) => {
   signing = true
@@ -179,6 +186,16 @@ const updater = createUpdater({
     const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
     if (response === 0) void shell.openExternal(`${RELEASES}/latest`)
   },
+  onReady: announceUpdate,
+})
+/** Nová verze může být připravená dřív než okno, proto se volá i po jeho načtení. */
+function announceUpdate() {
+  if (loaded && updater.readyVersion()) window?.webContents.send('update', updater.readyVersion())
+}
+ipcMain.on('restart', () => {
+  if (signing) return
+  updater.restartAfterInstall()
+  app.quit()
 })
 
 const actions: MenuActions = {
@@ -231,6 +248,7 @@ function createWindow() {
   window.webContents.on('did-finish-load', () => {
     loaded = true
     openPending()
+    announceUpdate()
   })
   window.on('closed', () => { window = undefined; current = undefined; loaded = false })
   void window.loadURL('app://pdfii/index.html')

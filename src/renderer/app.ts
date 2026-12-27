@@ -186,6 +186,7 @@ function updateButtons() {
   if (JSON.stringify(state) !== sentState) pdfii.setState(state) // každá změna sestaví nabídku znovu
   sentState = JSON.stringify(state)
   $<HTMLButtonElement>('open').disabled = busy
+  $<HTMLButtonElement>('restart').disabled = busy
   $<HTMLButtonElement>('cancel').disabled = busy
   $<HTMLButtonElement>('confirm').disabled = busy || !selectedCert()?.usable || (visible() && !placed)
 }
@@ -193,6 +194,12 @@ function updateButtons() {
 $('open').onclick = async () => { await show(await pdfii.openDialog()) }
 $('share').onclick = () => pdfii.shareMenu()
 pdfii.onNotice(notify)
+pdfii.onUpdate((version) => {
+  $('update').hidden = false
+  $('update').querySelector('span')!.textContent = `Je připravená nová verze ${version}. Nainstaluje se po ukončení aplikace.`
+})
+$('restart').onclick = () => pdfii.restart()
+$('later').onclick = () => { $('update').hidden = true }
 pdfii.onCommand((command) => {
   if (command !== 'zoom-fit') $(command).click() // ostatní povely mají své tlačítko
   else if (views.length) zoomTo(fitScale(views.map((v) => v.page)))
@@ -213,12 +220,12 @@ document.addEventListener('keydown', (e) => {
 
 // --- Složky na úvodní stránce ------------------------------------------------
 
-async function showFolders(toggle?: string) {
-  const result = await pdfii.folders(toggle)
+async function showFolders(change = pdfii.folders()) {
+  const result = await change
   if (!result.ok) { notify(result.error); return }
+  $('recent').hidden = !result.value.recent.length
   for (const list of ['pinned', 'recent'] as const) {
     const folders = result.value[list]
-    $(list).hidden = !folders.length
     $(list).querySelector('ul')!.replaceChildren(...folders.map((folder) => folderRow(folder, list === 'pinned')))
   }
 }
@@ -235,9 +242,10 @@ function folderRow(folder: string, pinned: boolean): Node {
   const pin = row.querySelector<HTMLButtonElement>('.pin')!
   pin.title = pinned ? 'Odebrat z oblíbených' : 'Připnout mezi oblíbené'
   pin.setAttribute('aria-label', `${pin.title}: ${name}`)
-  pin.onclick = () => showFolders(folder)
+  pin.onclick = () => showFolders(pdfii.folders(folder))
   return row
 }
+$('add-folder').onclick = () => showFolders(pdfii.addFolder())
 void showFolders()
 
 // --- Podpisy v dokumentu -----------------------------------------------------

@@ -9,7 +9,7 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
 - Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
 - Podepsaný dokument uloží do původního souboru, na přání jako kopii.
-- Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené.
+- Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené. Oblíbenou složku můžete také přidat sami.
 - Má světlý a tmavý vzhled. Řídí se systémem, nebo ho zvolíte v nabídce **Zobrazení > Vzhled**.
 - Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
 
@@ -40,7 +40,7 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 
 ## Aktualizace
 
-Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a nainstaluje po svém ukončení. Vypnout to jde v nabídce **Aktualizovat automaticky**.
+Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**.
 
 Na macOS musí být aplikace ve složce Aplikace. Když se nemůže vyměnit sama, nabídne ruční stažení.
 
