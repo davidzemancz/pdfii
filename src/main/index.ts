@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, shell } from 'electron'
 import type { CertInfo, Command, LogoChoice, OpenedPdf, Result, SignRequest, UiState } from '../shared.ts'
 import { createCertStore, SigningCancelled, type StoredCert } from './certstore/index.ts'
+import { createFolders } from './folders.ts'
 import { createLogoStore } from './logo.ts'
 import { setMenu, shareItems, type MenuActions } from './menu.ts'
 import { allowsSigning, parseCert } from './pdf/cms.ts'
@@ -16,11 +17,15 @@ import { createSettings } from './settings.ts'
 import { shareFile } from './share.ts'
 import { createUpdater, RELEASES } from './update.ts'
 
+// Nastavení zůstává ve složce s původním názvem aplikace.
+app.setPath('userData', join(app.getPath('appData'), 'pdfii'))
+
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
 const native = join(resources, 'native')
 const assets = join(resources, 'assets')
 const store = createCertStore(native, join(assets, 'ca'))
 const settings = createSettings(app.getPath('userData'))
+const folders = createFolders(settings)
 const logos = createLogoStore(assets, app.getPath('userData'), settings)
 const rendererDir = join(__dirname, 'renderer')
 
@@ -54,8 +59,13 @@ async function open(path: string): Promise<OpenedPdf> {
     opened = { name: basename(path), bytes, allowed: 'none', signatures: [], problem }
   }
   current = { path, bytes }
-  app.addRecentDocument(path)
+  remember(path)
   return opened
+}
+
+function remember(path: string) {
+  app.addRecentDocument(path)
+  try { folders.remember(path) } catch (e) { console.error('Složky:', e) } // otevření ani podpis kvůli tomu neselže
 }
 
 async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
@@ -115,24 +125,32 @@ async function sign(request: SignRequest): Promise<OpenedPdf | null> {
   if (mine?.integrity !== 'ok' || !mine.coversWholeFile) throw new PdfError('Kontrola hotového podpisu selhala, dokument nebyl uložen.')
   await saveFile(target, signed, current)
   current = { path: target, bytes: signed }
-  app.addRecentDocument(target)
+  remember(target)
   return present(target, signed, inspection)
 }
 
-/** Dialog začíná ve složce, ze které se naposledy vybíralo. */
-async function pickFile(folder: 'pdfFolder' | 'imageFolder', name: string, extensions: string[]): Promise<string | undefined> {
+/** Dialog začíná v zadané složce, jinak v té, ze které se naposledy vybíralo. */
+async function pickFile(setting: 'pdfFolder' | 'imageFolder', name: string, extensions: string[], folder = settings.read()[setting]): Promise<string | undefined> {
   const { filePaths: [path] } = await dialog.showOpenDialog(window!, {
-    properties: ['openFile'], filters: [{ name, extensions }], defaultPath: settings.read()[folder],
+    properties: ['openFile'], filters: [{ name, extensions }], defaultPath: folder,
   })
-  if (path) settings.update({ [folder]: dirname(path) })
+  if (path) settings.update({ [setting]: dirname(path) })
   return path
 }
 
-ipcMain.handle('open-dialog', () => attempt(async () => {
-  const path = await pickFile('pdfFolder', 'PDF', ['pdf'])
+ipcMain.handle('open-dialog', (_e, folder?: string) => attempt(async () => {
+  if (folder && !await stat(folder).then((s) => s.isDirectory(), () => false)) {
+    folders.forget(folder)
+    throw new Error(`Složka ${folder} není dostupná.`)
+  }
+  const path = await pickFile('pdfFolder', 'PDF', ['pdf'], folder)
   return path ? open(path) : null
 }))
 ipcMain.handle('open-path', (_e, path: string) => attempt(() => open(path)))
+ipcMain.handle('folders', (_e, toggle?: string) => attempt(async () => {
+  if (toggle) folders.togglePin(toggle)
+  return folders.list()
+}))
 ipcMain.handle('certificates', () => attempt(listCerts))
 ipcMain.handle('sign', async (_e, request: SignRequest) => {
   signing = true
@@ -154,7 +172,7 @@ const updater = createUpdater({
   version: app.getVersion(), packaged: app.isPackaged, dir: join(app.getPath('userData'), 'update'), native, settings, fetch: (url) => net.fetch(url),
   offerDownload: async (version) => {
     const options = {
-      message: `Je k dispozici pdfii ${version}`,
+      message: `Je k dispozici nová verze ${version}`,
       detail: `Aplikace se nemohla aktualizovat sama. Stáhněte novou verzi a ${process.platform === 'darwin' ? 'přesuňte ji do složky Aplikace' : 'spusťte instalátor'}.`,
       buttons: ['Stáhnout', 'Později'], defaultId: 0, cancelId: 1,
     }
@@ -166,6 +184,11 @@ const updater = createUpdater({
 const actions: MenuActions = {
   autoUpdate: updater.enabled,
   setAutoUpdate: updater.setEnabled,
+  theme: () => settings.read().theme ?? 'system',
+  setTheme: (theme) => {
+    settings.update({ theme })
+    nativeTheme.themeSource = theme
+  },
   command: (command: Command) => window?.webContents.send('command', command),
   share: async (target) => {
     if (!current) return
@@ -194,9 +217,13 @@ function openPending() {
   if (path) void openFromSystem(path)
 }
 
+/** Barva okna, než se načte stránka; stejná jako --bg ve style.css. */
+const background = () => (nativeTheme.shouldUseDarkColors ? '#1d1f23' : '#f4f5f7')
+nativeTheme.on('updated', () => window?.setBackgroundColor(background()))
+
 function createWindow() {
   window = new BrowserWindow({
-    width: 1200, height: 860, minWidth: 760, minHeight: 500, title: 'pdfii',
+    width: 1200, height: 860, minWidth: 760, minHeight: 500, title: app.name, backgroundColor: background(),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -218,6 +245,7 @@ void app.whenReady().then(() => {
     if (!file.startsWith(rendererDir + sep)) return new Response(null, { status: 403 })
     return net.fetch(pathToFileURL(file).href)
   })
+  nativeTheme.themeSource = actions.theme()
   setMenu({ document: false, canSign: false, busy: false }, actions)
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
   createWindow()

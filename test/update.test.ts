@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
-import { download, isNewer, readManifest, signManifest, swap } from '../src/main/update.ts'
+import { download, isNewer, readManifest, renameOld, signManifest, swap } from '../src/main/update.ts'
 import { inTemp } from './temp.ts'
 
 test('porovnání verzí', () => {
@@ -49,4 +49,9 @@ test('výměna aplikace, při chybě zůstane původní', { skip: process.platfo
   assert.equal(readFileSync(join(app, 'verze'), 'utf8'), fresh)
   for (let i = 0; i < 50 && existsSync(join(dir, '.pdfii-update')); i++) await setTimeout(100) // maže se na pozadí
   assert.ok(!existsSync(join(dir, '.pdfii-update')))
+  renameOld(app)
+  assert.equal(readFileSync(join(dir, 'PDF.app', 'verze'), 'utf8'), fresh)
+  make(app)
+  renameOld(app) // dvě verze vedle sebe: žádnou nepřepíše
+  assert.ok(existsSync(app))
 }))

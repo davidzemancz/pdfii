@@ -72,10 +72,12 @@ async function unpack(zip: string, app: string): Promise<string> {
   const staging = stagingDir(app)
   await mkdir(staging)
   await run('/usr/bin/ditto', ['-x', '-k', zip, staging])
-  const fresh = join(staging, 'pdfii.app')
+  const fresh = join(staging, OLD_NAME)
   await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', fresh])
   return fresh
 }
+// Verze 0.1.0 se jmenovala pdfii. Pod tímto názvem hledá aplikaci v balíčku aktualizace, a proto tam zůstává.
+const OLD_NAME = 'pdfii.app'
 const stagingDir = (app: string) => join(dirname(app), '.pdfii-update')
 
 /** Vymění aplikaci za novou. Když to nejde, vrátí na místo původní. */
@@ -90,6 +92,12 @@ export function swap(app: string, fresh: string) {
   }
   // rm z Node.js v Electronu neumí smazat složku s archivem asar. Co zbude, smaže příští spuštění.
   spawn('/bin/rm', ['-rf', dirname(fresh)], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
+}
+
+/** Aktualizace nechává aplikaci její název souboru; ten původní se tu změní na současný. */
+export function renameOld(app: string) {
+  if (basename(app) !== OLD_NAME) return
+  try { renameSync(app, join(dirname(app), 'PDF.app')) } catch (e) { console.error('Přejmenování:', e) } // třeba už tam jedna je
 }
 
 /** Spustí skript, který počká na konec procesu `pid` a potichu nainstaluje novou verzi. */
@@ -156,13 +164,15 @@ export function createUpdater({ version, packaged, dir, native, settings, fetch,
       void check()
     },
     install() {
-      if (!ready || !enabled()) return
-      try {
-        ready.install()
-      } catch (e) {
-        console.error('Aktualizace:', e)
-        settings.update({ failedUpdate: ready.version })
+      if (ready && enabled()) {
+        try {
+          ready.install()
+        } catch (e) {
+          console.error('Aktualizace:', e)
+          settings.update({ failedUpdate: ready.version })
+        }
       }
+      if (mac && packaged) renameOld(app)
     },
   }
 }

@@ -18,6 +18,8 @@ export interface CertInfo { id: string; name: string; organization?: string; iss
 /** Bez `copy` se podpis uloží do původního souboru. */
 export interface SignRequest { certId: string; place?: Placement; copy: boolean }
 export type LogoChoice = 'mline' | 'custom' | 'none'
+/** Složky na úvodní stránce, celé cesty. */
+export interface Folders { pinned: string[]; recent: string[] }
 export interface LogoInfo { choice: LogoChoice; hasCustom: boolean; image?: string }
 /** Povely z nabídky aplikace. */
 export type Command = 'open' | 'sign' | 'zoom-in' | 'zoom-out' | 'zoom-fit'
@@ -25,8 +27,11 @@ export interface UiState { document: boolean; canSign: boolean; busy: boolean }
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; cancelled?: boolean }
 
 export interface Api {
-  openDialog(): Promise<Result<OpenedPdf | null>>
+  /** Bez složky začne dialog tam, odkud se naposledy vybíralo. */
+  openDialog(folder?: string): Promise<Result<OpenedPdf | null>>
   openFile(file: File): Promise<Result<OpenedPdf | null>>
+  /** Vrátí seznam složek; zadanou složku předtím připne nebo odepne. */
+  folders(toggle?: string): Promise<Result<Folders>>
   certificates(): Promise<Result<CertInfo[]>>
   sign(request: SignRequest): Promise<Result<OpenedPdf | null>>
   /** Bez volby jen vrátí současné logo, `pick` nechá vybrat obrázek. */

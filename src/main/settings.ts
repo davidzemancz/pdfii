@@ -6,7 +6,11 @@ import type { LogoChoice } from '../shared.ts'
  * `pdfFolder` a `imageFolder` jsou složky, ze kterých se naposledy vybíralo.
  * `failedUpdate` je verze, kterou se nepodařilo nainstalovat.
  */
-export interface Settings { logo?: LogoChoice; pdfFolder?: string; imageFolder?: string; autoUpdate?: boolean; failedUpdate?: string }
+export interface Settings {
+  logo?: LogoChoice; theme?: Theme; autoUpdate?: boolean; failedUpdate?: string
+  pdfFolder?: string; imageFolder?: string; recentFolders?: string[]; pinnedFolders?: string[]
+}
+export type Theme = 'system' | 'light' | 'dark'
 export type SettingsStore = ReturnType<typeof createSettings>
 
 export function createSettings(dir: string) {

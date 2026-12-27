@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:">
-  <title>pdfii</title>
+  <title>PDF</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,7 +20,15 @@
   </header>
   <main>
     <div id="viewer" tabindex="0">
-      <div id="empty"><h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p></div>
+      <div id="empty">
+        <h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p>
+        <section id="pinned" hidden><h2>Oblíbené složky</h2><ul></ul></section>
+        <section id="recent" hidden><h2>Poslední složky</h2><ul></ul></section>
+        <template id="folder"><li>
+          <button class="folder"><span class="link"></span><span class="muted"></span></button>
+          <button class="pin"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1.5h6M6 1.5v5l-2.5 3h9L10 6.5v-5M8 9.5v5"/></svg></button>
+        </li></template>
+      </div>
       <div id="revision" hidden><span></span><button>Zpět na aktuální verzi</button></div>
       <div id="pages"></div>
     </div>

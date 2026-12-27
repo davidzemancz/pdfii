@@ -1,4 +1,4 @@
-# pdfii
+# PDF
 
 Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server. K internetu se připojuje jen kvůli aktualizacím.
 
@@ -9,6 +9,8 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
 - Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
 - Podepsaný dokument uloží do původního souboru, na přání jako kopii.
+- Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené.
+- Má světlý a tmavý vzhled. Řídí se systémem, nebo ho zvolíte v nabídce **Zobrazení > Vzhled**.
 - Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
 
 ## Certifikát
@@ -41,6 +43,8 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a nainstaluje po svém ukončení. Vypnout to jde v nabídce **Aktualizovat automaticky**.
 
 Na macOS musí být aplikace ve složce Aplikace. Když se nemůže vyměnit sama, nabídne ruční stažení.
+
+Verze 0.1.0 se jmenovala pdfii. Aktualizuje se stejným způsobem a nastavení zůstane zachované. Na macOS se soubor aplikace přejmenuje na PDF až při prvním ukončení nové verze.
 
 ## Vývoj
 

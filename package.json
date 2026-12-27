@@ -1,5 +1,6 @@
 {
   "name": "pdfii",
+  "productName": "PDF",
   "version": "0.1.0",
   "description": "Zobrazení a podepsání PDF certifikátem ze systémového úložiště (macOS, Windows)",
   "license": "MIT",
@@ -27,7 +28,6 @@
   },
   "build": {
     "appId": "io.github.pdfii",
-    "productName": "pdfii",
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
@@ -52,8 +52,7 @@
     ],
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        "dmg"
       ],
       "category": "public.app-category.business",
       "identity": "-",

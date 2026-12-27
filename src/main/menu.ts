@@ -1,8 +1,16 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 import type { Command, UiState } from '../shared.ts'
+import type { Theme } from './settings.ts'
 import type { ShareTarget } from './share.ts'
 
-export interface MenuActions { command(command: Command): void; share(target: ShareTarget): void; autoUpdate(): boolean; setAutoUpdate(on: boolean): void }
+export interface MenuActions {
+  command(command: Command): void
+  share(target: ShareTarget): void
+  autoUpdate(): boolean
+  setAutoUpdate(on: boolean): void
+  theme(): Theme
+  setTheme(theme: Theme): void
+}
 
 export const shareItems = (share: MenuActions['share']): MenuItemConstructorOptions[] => [
   { label: 'WhatsApp', click: () => share('whatsapp') },
@@ -10,7 +18,7 @@ export const shareItems = (share: MenuActions['share']): MenuItemConstructorOpti
 ]
 
 /** Nabídka aplikace; na macOS je v systémové liště. */
-export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpdate }: MenuActions) {
+export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpdate, theme, setTheme }: MenuActions) {
   const mac = process.platform === 'darwin'
   const item = (label: string, accelerator: string, name: Command, enabled: boolean, extra: MenuItemConstructorOptions = {}): MenuItemConstructorOptions =>
     ({ label, accelerator, enabled, click: () => command(name), ...extra })
@@ -18,6 +26,9 @@ export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpd
   const when = (condition: boolean, entry: MenuItemConstructorOptions) => (condition ? [entry] : [])
   const { document } = state
   const updates: MenuItemConstructorOptions = { label: 'Aktualizovat automaticky', type: 'checkbox', checked: autoUpdate(), click: (entry) => setAutoUpdate(entry.checked) }
+
+  const themeItem = (label: string, value: Theme): MenuItemConstructorOptions =>
+    ({ label, type: 'radio', checked: theme() === value, click: () => setTheme(value) })
 
   const template: MenuItemConstructorOptions[] = [
     ...when(mac, {
@@ -56,6 +67,7 @@ export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpd
         item('Zvětšit', 'CmdOrCtrl+=', 'zoom-in', document, { visible: false, acceleratorWorksWhenHidden: true }),
         item('Zmenšit', 'CmdOrCtrl+-', 'zoom-out', document),
         item('Přizpůsobit šířce', 'CmdOrCtrl+0', 'zoom-fit', document), separator,
+        { label: 'Vzhled', submenu: [themeItem('Podle systému', 'system'), themeItem('Světlý', 'light'), themeItem('Tmavý', 'dark')] }, separator,
         { role: 'togglefullscreen', label: 'Celá obrazovka' },
         ...when(!app.isPackaged, { role: 'toggleDevTools', label: 'Vývojářské nástroje' }),
       ],

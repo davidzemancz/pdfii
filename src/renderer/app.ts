@@ -164,7 +164,7 @@ async function show(result: Result<OpenedPdf | null>): Promise<boolean> {
   stopSigning()
   opened = result.value
   $('name').textContent = opened.name
-  document.title = `${opened.name} – pdfii`
+  document.title = `${opened.name} – PDF`
   $('empty').hidden = true
   $('revision').hidden = true
   $('side').hidden = false
@@ -210,6 +210,35 @@ document.addEventListener('drop', async (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && signing && !busy) stopSigning()
 })
+
+// --- Složky na úvodní stránce ------------------------------------------------
+
+async function showFolders(toggle?: string) {
+  const result = await pdfii.folders(toggle)
+  if (!result.ok) { notify(result.error); return }
+  for (const list of ['pinned', 'recent'] as const) {
+    const folders = result.value[list]
+    $(list).hidden = !folders.length
+    $(list).querySelector('ul')!.replaceChildren(...folders.map((folder) => folderRow(folder, list === 'pinned')))
+  }
+}
+
+function folderRow(folder: string, pinned: boolean): Node {
+  const row = $<HTMLTemplateElement>('folder').content.cloneNode(true) as DocumentFragment
+  const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
+  const [link, path] = row.querySelectorAll('span')
+  link.textContent = name
+  path.textContent = path.title = folder
+  row.querySelector<HTMLButtonElement>('.folder')!.onclick = async () => {
+    if (!await show(await pdfii.openDialog(folder))) void showFolders() // nedostupná složka ze seznamu zmizí
+  }
+  const pin = row.querySelector<HTMLButtonElement>('.pin')!
+  pin.title = pinned ? 'Odebrat z oblíbených' : 'Připnout mezi oblíbené'
+  pin.setAttribute('aria-label', `${pin.title}: ${name}`)
+  pin.onclick = () => showFolders(folder)
+  return row
+}
+void showFolders()
 
 // --- Podpisy v dokumentu -----------------------------------------------------
 

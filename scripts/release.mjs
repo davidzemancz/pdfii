@@ -12,10 +12,10 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Verze musí mít tvar 1.2
 if (!process.env.PDFII_UPDATE_KEY) throw new Error('Chybí klíč PDFII_UPDATE_KEY.')
 
 const file = (suffix) => {
-  const name = `pdfii-${version}-${suffix}`
+  const name = `PDF-${version}-${suffix}`
   return { name, sha256: createHash('sha256').update(readFileSync(join(dir, name))).digest('hex') }
 }
-const manifest = { version, files: { 'darwin-arm64': file('arm64.zip'), 'win32-x64': file('x64.exe') } }
+const manifest = { version, files: { 'darwin-arm64': file('arm64-update.zip'), 'win32-x64': file('x64.exe') } }
 const text = signManifest(manifest, createPrivateKey(process.env.PDFII_UPDATE_KEY))
 readManifest(text) // jiný klíč by nainstalované aplikace odmítly
 writeFileSync(join(dir, 'update.json'), text)

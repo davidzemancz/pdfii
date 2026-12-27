@@ -2,8 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api } from '../shared.ts'
 
 const api: Api = {
-  openDialog: () => ipcRenderer.invoke('open-dialog'),
+  openDialog: (folder) => ipcRenderer.invoke('open-dialog', folder),
   openFile: (file) => ipcRenderer.invoke('open-path', webUtils.getPathForFile(file)),
+  folders: (toggle) => ipcRenderer.invoke('folders', toggle),
   certificates: () => ipcRenderer.invoke('certificates'),
   sign: (request) => ipcRenderer.invoke('sign', request),
   logo: (choice) => ipcRenderer.invoke('logo', choice),

@@ -16,15 +16,29 @@ button:not(:disabled) { cursor: pointer; }
 button:not(:disabled):hover { border-color: var(--muted); }
 button:disabled { opacity: .5; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.link { padding: 0; border: 0; background: none; color: light-dark(#1f4d99, #9dbdf5); text-decoration: underline; text-align: left; }
+.link { color: light-dark(#1f4d99, #9dbdf5); text-decoration: underline; }
+button.link { padding: 0; border: 0; background: none; text-align: left; }
 :focus-visible { outline: 2px solid #4b83e0; outline-offset: 2px; }
 main { flex: 1; display: flex; min-height: 0; }
 #viewer { flex: 1; overflow: auto; padding: 20px; position: relative; }
 #viewer.drop { outline: 3px dashed #4b83e0; outline-offset: -10px; }
-#empty { height: 100%; display: grid; place-content: center; text-align: center; color: var(--muted); }
-#empty button { justify-self: center; margin: 18px 0 8px; padding: 10px 28px; font-size: 16px; }
+#empty { min-height: 100%; display: grid; place-content: center; text-align: center; color: var(--muted); }
+#choose { justify-self: center; margin: 18px 0 8px; padding: 10px 28px; font-size: 16px; }
 #empty p { margin: 0; }
 #empty h1 { font-size: 22px; margin: 0; color: var(--text); }
+#empty section { width: min(440px, 100vw - 60px); margin-top: 28px; text-align: left; }
+#empty h2 { margin: 0 0 4px; color: var(--text); }
+#empty ul { list-style: none; margin: 0; padding: 0; }
+#empty li { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); }
+#empty li button { border: 0; background: none; }
+.folder { flex: 1; min-width: 0; padding: 7px 0; text-align: left; }
+.folder span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder .muted { font-size: 12px; }
+.pin { padding: 6px; color: var(--muted); }
+.pin:hover { color: var(--text); }
+.pin svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+#pinned .pin { color: light-dark(#1f4d99, #9dbdf5); }
+#pinned .pin svg { fill: currentColor; }
 #pages { width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px #0004; }
 .page canvas { display: block; width: 100%; height: 100%; }
