@@ -1,0 +1,44 @@
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Testovací certifikát (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout t.key -out t.crt -days 2 -subj "/CN=pdfii test"
+          openssl pkcs12 -export -legacy -inkey t.key -in t.crt -out t.p12 -passout pass:test || openssl pkcs12 -export -inkey t.key -in t.crt -out t.p12 -passout pass:test
+          security create-keychain -p test t.keychain
+          security unlock-keychain -p test t.keychain
+          security import t.p12 -k t.keychain -P test -A
+          security set-key-partition-list -S apple-tool:,apple:,unsigned: -s -k test t.keychain
+          security list-keychains -d user -s t.keychain login.keychain
+          echo "PDFII_TEST_CERT=$(openssl x509 -in t.crt -noout -fingerprint -sha1 | sed 's/.*=//;s/://g')" >> "$GITHUB_ENV"
+      - name: Testovací certifikát (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $c = New-SelfSignedCertificate -Subject 'CN=pdfii test' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256
+          "PDFII_TEST_CERT=$($c.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
+      - run: node --test test/certstore.test.ts test/pdf.test.ts
+      - run: npx electron-builder --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdfii-${{ runner.os }}
+          path: |
+            release/*.dmg
+            release/*.exe

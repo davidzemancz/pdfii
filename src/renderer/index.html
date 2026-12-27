@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:">
+  <title>pdfii</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <button id="open">Otevřít PDF…</button>
+    <span id="name"></span>
+    <div id="zoom" hidden>
+      <button id="zoom-out" aria-label="Zmenšit">−</button>
+      <output id="zoom-value"></output>
+      <button id="zoom-in" aria-label="Zvětšit">+</button>
+    </div>
+    <button id="sign" class="primary" disabled>Podepsat</button>
+  </header>
+  <main>
+    <div id="viewer" tabindex="0">
+      <div id="empty"><h1>Otevřete smlouvu</h1><p>Přetáhněte sem PDF, nebo použijte tlačítko Otevřít PDF.</p></div>
+      <div id="revision" hidden><span></span><button>Zpět na celý dokument</button></div>
+      <div id="pages"></div>
+    </div>
+    <aside id="side" hidden>
+      <form id="sign-form" hidden>
+        <h2>Podepsat dokument</h2>
+        <label>Certifikát<select id="cert"></select></label>
+        <p id="cert-info" class="muted"></p>
+        <label class="check"><input type="checkbox" id="visible" checked> Zobrazit podpis v dokumentu</label>
+        <p id="hint"></p>
+        <div class="row">
+          <button type="button" id="cancel">Zrušit</button>
+          <button type="submit" id="confirm" class="primary">Podepsat a uložit…</button>
+        </div>
+      </form>
+      <section>
+        <h2>Podpisy</h2>
+        <div id="signatures"></div>
+      </section>
+    </aside>
+  </main>
+  <div id="message" role="alert" hidden><span></span><button aria-label="Zavřít">×</button></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

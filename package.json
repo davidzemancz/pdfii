@@ -1,0 +1,79 @@
+{
+  "name": "pdfii",
+  "version": "0.1.0",
+  "description": "Zobrazení a podepsání PDF certifikátem ze systémového úložiště (macOS, Windows)",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "dist": "npm run build && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "@peculiar/x509": "^3.1.0",
+    "@types/node": "^26.6.12",
+    "asn1js": "^4.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "pkijs": "^4.0.1",
+    "typescript": "^7.1.2"
+  },
+  "build": {
+    "appId": "io.github.pdfii",
+    "productName": "pdfii",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "assets",
+        "to": "assets"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.business",
+      "identity": "-",
+      "extraResources": [
+        {
+          "from": "native/bin",
+          "to": "native/bin"
+        }
+      ],
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "extraResources": [
+        {
+          "from": "native/win",
+          "to": "native/win"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,20 @@
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { build } from 'esbuild'
+
+rmSync('dist', { recursive: true, force: true })
+const node = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'] }
+await Promise.all([
+  build({ ...node, entryPoints: ['src/main/index.ts'], outfile: 'dist/main.cjs' }),
+  build({ ...node, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.cjs' }),
+  build({ entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', bundle: true, format: 'esm', target: 'chrome140' }),
+])
+for (const f of ['index.html', 'style.css']) cpSync(`src/renderer/${f}`, `dist/renderer/${f}`)
+cpSync('node_modules/pdfjs-dist/build/pdf.worker.min.mjs', 'dist/renderer/pdf.worker.mjs')
+for (const d of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) cpSync(`node_modules/pdfjs-dist/${d}`, `dist/renderer/${d}`, { recursive: true })
+
+if (process.platform === 'darwin') {
+  mkdirSync('native/bin', { recursive: true })
+  const arch = process.arch === 'x64' ? 'x86_64' : 'arm64'
+  execFileSync('swiftc', ['-O', '-target', `${arch}-apple-macosx13.3`, 'native/mac/certstore.swift', '-o', 'native/bin/certstore'], { stdio: 'inherit' })
+}

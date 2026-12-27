@@ -1,0 +1,65 @@
+﻿# Přístup k úložišti certifikátů Windows (Aktuální uživatel > Osobní). Soukromý klíč neopustí systém.
+#   list             -> JSON [{ id, cert, chain }]
+#   sign <sha1>      stdin: data v base64 -> podpis v base64
+#   trust            stdin: JSON { certs, time } -> JSON { trusted }
+# Soubor musí zůstat v UTF-8 s BOM, jinak Windows PowerShell 5.1 poškodí diakritiku.
+param([Parameter(Mandatory)][string]$Command, [string]$Id)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$x509 = 'System.Security.Cryptography.X509Certificates'
+
+function New-Chain {
+    $chain = New-Object "$x509.X509Chain"
+    # Odvolání se nekontroluje, stejně jako na macOS.
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    $chain
+}
+
+try {
+    $store = New-Object "$x509.X509Store" 'My', 'CurrentUser'
+    switch ($Command) {
+        'list' {
+            $store.Open('ReadOnly')
+            $items = @(foreach ($c in $store.Certificates) {
+                if (-not $c.HasPrivateKey) { continue }
+                $chain = New-Chain
+                [void]$chain.Build($c)
+                $rest = @($chain.ChainElements | Select-Object -Skip 1 | ForEach-Object { [Convert]::ToBase64String($_.Certificate.RawData) })
+                @{ id = $c.Thumbprint.ToLowerInvariant(); cert = [Convert]::ToBase64String($c.RawData); chain = $rest }
+            })
+            [Console]::Out.Write((ConvertTo-Json -InputObject $items -Depth 4 -Compress))
+        }
+        'sign' {
+            $data = [Convert]::FromBase64String([Console]::In.ReadToEnd())
+            $store.Open('ReadOnly')
+            $cert = $store.Certificates | Where-Object { $_.Thumbprint -eq $Id } | Select-Object -First 1
+            if (-not $cert) { throw 'Certifikát v úložišti není.' }
+            $sha256 = [System.Security.Cryptography.HashAlgorithmName]::SHA256
+            $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+            if ($rsa) {
+                $sig = $rsa.SignData($data, $sha256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            } else {
+                $ec = [System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($cert)
+                if (-not $ec) { throw 'Nepodporovaný typ klíče.' }
+                $sig = $ec.SignData($data, $sha256)
+            }
+            [Console]::Out.Write([Convert]::ToBase64String($sig))
+        }
+        'trust' {
+            $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+            $certs = @($request.certs | ForEach-Object { New-Object "$x509.X509Certificate2" (, [Convert]::FromBase64String($_)) })
+            $chain = New-Chain
+            $certs | Select-Object -Skip 1 | ForEach-Object { [void]$chain.ChainPolicy.ExtraStore.Add($_) }
+            if ($request.time) { $chain.ChainPolicy.VerificationTime = ([DateTime]'1970-01-01').AddSeconds($request.time).ToLocalTime() }
+            [Console]::Out.Write((ConvertTo-Json @{ trusted = $chain.Build($certs[0]) } -Compress))
+        }
+        default { throw 'Použití: certstore.ps1 list | sign <sha1> | trust' }
+    }
+} catch {
+    $e = $_.Exception
+    while ($e.InnerException) { $e = $e.InnerException }
+    [Console]::Error.WriteLine($e.Message)
+    # SCARD_W_CANCELLED_BY_USER, NTE_USER_CANCELLED, ERROR_CANCELLED
+    if (@(-2146434962, -2146893770, -2147023673) -contains $e.HResult) { exit 2 }
+    exit 1
+}

@@ -1,0 +1,85 @@
+// Přístup ke Klíčence macOS. Soukromý klíč nikdy neopustí systém.
+//   certstore list             -> JSON [{ id, cert, chain }]
+//   certstore sign <sha1>      stdin: data v base64 -> podpis v base64
+//   certstore trust            stdin: JSON { certs, time } -> JSON { trusted }
+import CryptoKit
+import Foundation
+import Security
+
+func fail(_ message: String, code: Int32 = 1) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+func message(_ status: OSStatus) -> String {
+    SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"
+}
+func emit(_ value: Any) {
+    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: value))
+}
+func input() -> Data { FileHandle.standardInput.readDataToEndOfFile() }
+
+func identities() -> [(identity: SecIdentity, cert: SecCertificate, der: Data, id: String)] {
+    let query: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true]
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecItemNotFound { return [] }
+    guard status == errSecSuccess, let items = result as? [SecIdentity] else { fail(message(status)) }
+    return items.compactMap { identity in
+        var cert: SecCertificate?
+        guard SecIdentityCopyCertificate(identity, &cert) == errSecSuccess, let cert else { return nil }
+        let der = SecCertificateCopyData(cert) as Data
+        let id = Insecure.SHA1.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        return (identity, cert, der, id)
+    }
+}
+
+func makeTrust(_ certs: [SecCertificate]) -> SecTrust {
+    var trust: SecTrust?
+    let status = SecTrustCreateWithCertificates(certs as CFArray, SecPolicyCreateBasicX509(), &trust)
+    guard status == errSecSuccess, let trust else { fail(message(status)) }
+    // Adresy v cizím certifikátu určuje jeho autor, proto se při kontrole nic nestahuje.
+    SecTrustSetNetworkFetchAllowed(trust, false)
+    return trust
+}
+
+let args = CommandLine.arguments
+switch args.dropFirst().first {
+case "list":
+    emit(identities().map { item -> [String: Any] in
+        let trust = makeTrust([item.cert])
+        _ = SecTrustEvaluateWithError(trust, nil)
+        let chain = (SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []).dropFirst()
+        return ["id": item.id, "cert": item.der.base64EncodedString(),
+                "chain": chain.map { (SecCertificateCopyData($0) as Data).base64EncodedString() }]
+    })
+
+case "sign":
+    guard args.count == 3, let data = Data(base64Encoded: input(), options: .ignoreUnknownCharacters) else { fail("Chybné zadání.") }
+    guard let item = identities().first(where: { $0.id == args[2] }) else { fail("Certifikát v Klíčence není.") }
+    var key: SecKey?
+    let status = SecIdentityCopyPrivateKey(item.identity, &key)
+    guard status == errSecSuccess, let key else { fail(message(status)) }
+    let type = (SecKeyCopyAttributes(key) as? [CFString: Any])?[kSecAttrKeyType] as? String
+    let algorithm: SecKeyAlgorithm = type == kSecAttrKeyTypeRSA as String
+        ? .rsaSignatureMessagePKCS1v15SHA256 : .ecdsaSignatureMessageX962SHA256
+    var error: Unmanaged<CFError>?
+    guard let signature = SecKeyCreateSignature(key, algorithm, data as CFData, &error) as Data? else {
+        let e = error!.takeRetainedValue()
+        let code = CFErrorGetCode(e)
+        let cancelled = [Int(errSecUserCanceled), Int(errSecAuthFailed), -2 /* zrušení v LocalAuthentication */].contains(code)
+        fail(CFErrorCopyDescription(e) as String, code: cancelled ? 2 : 1)
+    }
+    print(signature.base64EncodedString())
+
+case "trust":
+    guard let json = try? JSONSerialization.jsonObject(with: input()) as? [String: Any],
+          let list = json["certs"] as? [String], !list.isEmpty else { fail("Chybné zadání.") }
+    let certs = list.compactMap { Data(base64Encoded: $0) }.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+    guard certs.count == list.count else { fail("Chybný certifikát.") }
+    let trust = makeTrust(certs)
+    if let time = json["time"] as? Double { SecTrustSetVerifyDate(trust, Date(timeIntervalSince1970: time) as CFDate) }
+    emit(["trusted": SecTrustEvaluateWithError(trust, nil)])
+
+default:
+    fail("Použití: certstore list | sign <sha1> | trust")
+}

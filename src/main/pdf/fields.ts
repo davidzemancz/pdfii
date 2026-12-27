@@ -1,0 +1,55 @@
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFString } from 'pdf-lib'
+
+const N = PDFName.of
+
+export function text(dict: PDFDict, key: string): string | undefined {
+  const v = dict.lookup(N(key))
+  return v instanceof PDFString || v instanceof PDFHexString ? v.decodeText() : undefined
+}
+
+export interface Field { name: string; type?: string; value?: PDFDict; dict: PDFDict; ref?: PDFRef }
+
+/** Koncová pole formuláře; typ a hodnota se dědí z nadřazených polí. */
+export function listFields(doc: PDFDocument): Field[] {
+  const out: Field[] = []
+  const seen = new Set<PDFDict>()
+  const walk = (array: PDFArray | undefined, parent: { name: string; type?: string; value?: PDFDict }) => {
+    for (let i = 0; i < (array?.size() ?? 0); i++) {
+      const ref = array!.get(i)
+      const dict = array!.lookup(i)
+      if (!(dict instanceof PDFDict) || seen.has(dict)) continue
+      seen.add(dict)
+      const own = text(dict, 'T')
+      const type = dict.lookup(N('FT'))
+      const value = dict.lookup(N('V'))
+      const field = {
+        name: [parent.name, own].filter(Boolean).join('.'),
+        type: type instanceof PDFName ? type.decodeText() : parent.type,
+        value: value instanceof PDFDict ? value : parent.value,
+      }
+      const kids = dict.lookup(N('Kids'))
+      if (kids instanceof PDFArray && kids.size()) walk(kids, field)
+      else out.push({ ...field, dict, ref: ref instanceof PDFRef ? ref : undefined })
+    }
+  }
+  const form = doc.catalog.lookup(N('AcroForm'))
+  const fields = form instanceof PDFDict ? form.lookup(N('Fields')) : undefined
+  walk(fields instanceof PDFArray ? fields : undefined, { name: '' })
+  return out
+}
+
+/** Úroveň DocMDP z certifikačního podpisu: 1 = žádné změny, 2 a 3 = omezené změny. */
+export function readPermission(doc: PDFDocument): number | undefined {
+  const perms = doc.catalog.lookup(N('Perms'))
+  const sig = perms instanceof PDFDict ? perms.lookup(N('DocMDP')) : undefined
+  if (!(sig instanceof PDFDict)) return undefined
+  const refs = sig.lookup(N('Reference'))
+  for (let i = 0; refs instanceof PDFArray && i < refs.size(); i++) {
+    const r = refs.lookup(i)
+    if (!(r instanceof PDFDict) || String(r.lookup(N('TransformMethod'))) !== '/DocMDP') continue
+    const params = r.lookup(N('TransformParams'))
+    const p = params instanceof PDFDict ? params.lookup(N('P')) : undefined
+    if (p instanceof PDFNumber) return p.asNumber()
+  }
+  return 2 // výchozí hodnota podle normy
+}

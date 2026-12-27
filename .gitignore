@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+native/bin/
+.DS_Store
+*.log
+# Nikdy neukládat certifikáty, klíče ani smlouvy
+*.p12
+*.pfx
+*.pem
+*.crt
+*.cer
+*.key
+*.pdf
+!test/fixtures/*.pdf
