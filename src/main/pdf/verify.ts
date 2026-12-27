@@ -3,7 +3,7 @@ import * as asn1js from 'asn1js'
 import { PDFArray, PDFDict, PDFName, PDFNumber, type PDFPage } from 'pdf-lib'
 import * as pkijs from 'pkijs'
 import { toArrayBuffer } from './cms.ts'
-import { listFields, readPermission, text } from './fields.ts'
+import { listFields, readAllowed, text, type AllowedSignature } from './fields.ts'
 import { loadPdf } from './incremental.ts'
 import { readName, type Subject } from './names.ts'
 
@@ -23,13 +23,13 @@ export interface SignatureInfo {
   revisionLength?: number
   certValidAtTime?: boolean
   page?: number
-  /** Certifikáty v base64, první je podepisující. */
-  certs: string[]
+  /** První je certifikát podepisujícího. */
+  certs: Uint8Array[]
   /** Certifikáty autority časového razítka, pokud z něj pochází `time`. */
-  timestampCerts?: string[]
+  timestampCerts?: Uint8Array[]
 }
 
-export interface Inspection { signatures: SignatureInfo[]; permission?: number }
+export interface Inspection { signatures: SignatureInfo[]; allowed: AllowedSignature }
 
 const HASHES: Record<string, string> = {
   '1.3.14.3.2.26': 'sha1',
@@ -114,7 +114,7 @@ function openTimestamp(token: Uint8Array, data: Uint8Array): { ok: boolean; time
 function useTimestamp(info: SignatureInfo, ts: { time: Date; cms: Cms }) {
   info.time = ts.time.toISOString()
   info.timeSource = 'timestamp'
-  info.timestampCerts = ts.cms.certs.map((c) => c.toString('base64'))
+  info.timestampCerts = ts.cms.certs
 }
 
 export function parsePdfDate(s: string | undefined): Date | undefined {
@@ -141,7 +141,7 @@ export async function inspectPdf(bytes: Uint8Array): Promise<Inspection> {
     signatures.push(info)
   }
   signatures.sort((a, b) => (a.revisionLength ?? 0) - (b.revisionLength ?? 0))
-  return { signatures, permission: readPermission(doc) }
+  return { signatures, allowed: readAllowed(doc) }
 }
 
 function inspectSignature(file: Uint8Array, value: PDFDict, field: string): SignatureInfo {
@@ -187,7 +187,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
 
     info.signer = readName(cms.cert.subject)
     info.issuer = readName(cms.cert.issuer)
-    info.certs = cms.certs.map((x) => x.toString('base64'))
+    info.certs = cms.certs
     info.integrity = ok ? 'ok' : 'broken'
     if (!ok) info.problem = 'Obsah nebo podpis byl po podepsání změněn.'
 

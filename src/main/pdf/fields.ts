@@ -38,18 +38,21 @@ export function listFields(doc: PDFDocument): Field[] {
   return out
 }
 
-/** Úroveň DocMDP z certifikačního podpisu: 1 = žádné změny, 2 a 3 = omezené změny. */
-export function readPermission(doc: PDFDocument): number | undefined {
+/** Jaký další podpis dovoluje autor dokumentu. */
+export type AllowedSignature = 'any' | 'invisible' | 'none'
+
+/** Omezení z certifikačního podpisu (DocMDP): úroveň 1 zakazuje vše, 2 a 3 jen viditelné změny. */
+export function readAllowed(doc: PDFDocument): AllowedSignature {
   const perms = doc.catalog.lookup(N('Perms'))
   const sig = perms instanceof PDFDict ? perms.lookup(N('DocMDP')) : undefined
-  if (!(sig instanceof PDFDict)) return undefined
+  if (!(sig instanceof PDFDict)) return 'any'
   const refs = sig.lookup(N('Reference'))
   for (let i = 0; refs instanceof PDFArray && i < refs.size(); i++) {
     const r = refs.lookup(i)
     if (!(r instanceof PDFDict) || String(r.lookup(N('TransformMethod'))) !== '/DocMDP') continue
     const params = r.lookup(N('TransformParams'))
     const p = params instanceof PDFDict ? params.lookup(N('P')) : undefined
-    if (p instanceof PDFNumber) return p.asNumber()
+    if (p instanceof PDFNumber) return p.asNumber() === 1 ? 'none' : 'invisible'
   }
-  return 2 // výchozí hodnota podle normy
+  return 'invisible' // výchozí úroveň podle normy je 2
 }

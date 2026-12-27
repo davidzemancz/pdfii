@@ -5,7 +5,7 @@ import * as pkijs from 'pkijs'
 
 const concat = (parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts))
 
-export function der(tag: number, ...content: Uint8Array[]): Uint8Array {
+function der(tag: number, ...content: Uint8Array[]): Uint8Array {
   const body = concat(content)
   const len: number[] = []
   if (body.length < 0x80) len.push(body.length)
@@ -26,6 +26,12 @@ export const toArrayBuffer = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.b
 
 export function parseCert(raw: Uint8Array): pkijs.Certificate {
   return pkijs.Certificate.fromBER(toArrayBuffer(raw))
+}
+
+/** Klíč smí podepisovat dokumenty: digitalSignature nebo nonRepudiation, případně bez omezení. */
+export function allowsSigning(cert: pkijs.Certificate): boolean {
+  const usage = cert.extensions?.find((e) => e.extnID === '2.5.29.15')?.parsedValue
+  return !usage || (new Uint8Array(usage.valueBlock.valueHexView)[0] & 0xc0) !== 0
 }
 
 export type Sign = (data: Uint8Array) => Promise<Uint8Array>

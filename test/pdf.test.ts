@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { PDFDocument, PDFName } from 'pdf-lib'
-import { signPdf } from '../src/main/pdf/sign.ts'
+import { signPdf, type Placement } from '../src/main/pdf/sign.ts'
 import { inspectPdf, parsePdfDate } from '../src/main/pdf/verify.ts'
 import { font, identity, samplePdf } from './helpers.ts'
 
-const place = { page: 1, rect: [60, 100, 260, 160] as [number, number, number, number] }
+const place: Placement = { page: 1, rect: [60, 100, 260, 160] }
 
 for (const streams of [false, true]) for (const type of ['rsa', 'ec'] as const) {
   test(`podpis a ověření (${streams ? 'xref stream' : 'xref tabulka'}, ${type})`, async () => {

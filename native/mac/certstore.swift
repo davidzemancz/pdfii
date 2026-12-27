@@ -1,7 +1,7 @@
 // Přístup ke Klíčence macOS. Soukromý klíč nikdy neopustí systém.
 //   certstore list             -> JSON [{ id, cert, chain }]
 //   certstore sign <sha1>      stdin: data v base64 -> podpis v base64
-//   certstore trust            stdin: JSON { certs, time } -> JSON { trusted }
+//   certstore trust            stdin: JSON [{ certs, time }] -> JSON [true | false | null]
 import CryptoKit
 import Foundation
 import Security
@@ -72,13 +72,15 @@ case "sign":
     print(signature.base64EncodedString())
 
 case "trust":
-    guard let json = try? JSONSerialization.jsonObject(with: input()) as? [String: Any],
-          let list = json["certs"] as? [String], !list.isEmpty else { fail("Chybné zadání.") }
-    let certs = list.compactMap { Data(base64Encoded: $0) }.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
-    guard certs.count == list.count else { fail("Chybný certifikát.") }
-    let trust = makeTrust(certs)
-    if let time = json["time"] as? Double { SecTrustSetVerifyDate(trust, Date(timeIntervalSince1970: time) as CFDate) }
-    emit(["trusted": SecTrustEvaluateWithError(trust, nil)])
+    guard let requests = try? JSONSerialization.jsonObject(with: input()) as? [[String: Any]] else { fail("Chybné zadání.") }
+    emit(requests.map { request -> Any in
+        let list = request["certs"] as? [String] ?? []
+        let certs = list.compactMap { Data(base64Encoded: $0) }.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+        guard !certs.isEmpty, certs.count == list.count else { return NSNull() }
+        let trust = makeTrust(certs)
+        if let time = request["time"] as? Double { SecTrustSetVerifyDate(trust, Date(timeIntervalSince1970: time) as CFDate) }
+        return SecTrustEvaluateWithError(trust, nil)
+    })
 
 default:
     fail("Použití: certstore list | sign <sha1> | trust")

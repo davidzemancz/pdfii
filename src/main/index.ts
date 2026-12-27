@@ -1,15 +1,14 @@
-import { X509Certificate } from 'node:crypto'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
 import type { CertInfo, OpenedPdf, Result, SignRequest } from '../shared.ts'
-import { createCertStore, SigningCancelled } from './certstore/index.ts'
-import { parseCert } from './pdf/cms.ts'
+import { createCertStore, SigningCancelled, type StoredCert } from './certstore/index.ts'
+import { allowsSigning, parseCert } from './pdf/cms.ts'
 import { PdfError } from './pdf/incremental.ts'
 import { readName } from './pdf/names.ts'
 import { signPdf } from './pdf/sign.ts'
-import { inspectPdf } from './pdf/verify.ts'
+import { inspectPdf, type Inspection } from './pdf/verify.ts'
 
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
 const store = createCertStore(join(resources, 'native'))
@@ -17,31 +16,33 @@ const rendererDir = join(__dirname, 'renderer')
 
 let window: BrowserWindow | undefined
 let loaded = false
+let signing = false
+let signingCerts: StoredCert[] = []
 let current: { path: string; bytes: Uint8Array } | undefined
 let pendingPath = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => a.toLowerCase().endsWith('.pdf'))
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
-async function describe(path: string, bytes: Uint8Array): Promise<OpenedPdf> {
-  const base = { name: basename(path), bytes }
-  try {
-    const { signatures, permission } = await inspectPdf(bytes)
-    const trust = async (certs: string[] | undefined, time?: string) =>
-      certs?.length ? store.checkTrust(certs, time).catch(() => undefined) : undefined
-    const withTrust = await Promise.all(signatures.map(async (s) => {
-      const [trusted, timestampTrusted] = await Promise.all([trust(s.certs, s.time), trust(s.timestampCerts, s.time)])
-      return { ...s, trusted, timestampTrusted }
-    }))
-    return { ...base, permission, signatures: withTrust }
-  } catch (e) {
-    return { ...base, signatures: [], problem: e instanceof PdfError ? e.message : 'Podpisy v dokumentu se nepodařilo přečíst.' }
+/** Doplní důvěru v certifikáty a připraví dokument pro okno. */
+async function present(path: string, bytes: Uint8Array, { signatures, allowed }: Inspection): Promise<OpenedPdf> {
+  const requests = signatures.flatMap((s) => [s.certs, s.timestampCerts ?? []].map((certs) => ({ certs, time: s.time })))
+  const trust = await store.checkTrust(requests).catch(() => [])
+  return {
+    name: basename(path), bytes, allowed,
+    signatures: signatures.map(({ certs, timestampCerts, ...s }, i) => ({ ...s, trusted: trust[2 * i], timestampTrusted: trust[2 * i + 1] })),
   }
 }
 
 async function open(path: string): Promise<OpenedPdf> {
   const bytes = new Uint8Array(await readFile(path))
   if (!Buffer.from(bytes.subarray(0, 1024)).includes('%PDF-')) throw new PdfError('Soubor není PDF.')
-  const opened = await describe(path, bytes)
+  let opened: OpenedPdf
+  try {
+    opened = await present(path, bytes, await inspectPdf(bytes))
+  } catch (e) {
+    const problem = e instanceof PdfError ? e.message : 'Podpisy v dokumentu se nepodařilo přečíst.'
+    opened = { name: basename(path), bytes, allowed: 'none', signatures: [], problem }
+  }
   current = { path, bytes }
   return opened
 }
@@ -54,17 +55,19 @@ async function attempt<T>(work: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-function toInfo(id: string, raw: Uint8Array): CertInfo & { canSign: boolean } {
+function describeCert({ id, cert: raw }: StoredCert): CertInfo {
   const cert = parseCert(raw)
-  const usage = cert.extensions?.find((e) => e.extnID === '2.5.29.15')?.parsedValue
-  const bits: number = usage ? new Uint8Array(usage.valueBlock.valueHexView)[0] : 0xff
   const now = new Date()
   return {
     id, ...readName(cert.subject), issuer: readName(cert.issuer).name,
     notAfter: cert.notAfter.value.toISOString(),
     usable: now >= cert.notBefore.value && now <= cert.notAfter.value,
-    canSign: (bits & 0xc0) !== 0, // digitalSignature nebo nonRepudiation
   }
+}
+
+async function listCerts(): Promise<CertInfo[]> {
+  signingCerts = (await store.list()).filter((c) => allowsSigning(parseCert(c.cert)))
+  return signingCerts.map(describeCert).sort((a, b) => Number(b.usable) - Number(a.usable) || b.notAfter.localeCompare(a.notAfter))
 }
 
 const samePath = async (a: string, b: string) => {
@@ -76,8 +79,9 @@ const samePath = async (a: string, b: string) => {
 async function sign(request: SignRequest): Promise<OpenedPdf | null> {
   if (!current) throw new PdfError('Není otevřený žádný dokument.')
   const { path, bytes } = current
-  const chosen = (await store.list()).find((c) => c.id === request.certId)
+  const chosen = signingCerts.find((c) => c.id === request.certId)
   if (!chosen) throw new PdfError('Certifikát už v úložišti není.')
+  if (!describeCert(chosen).usable) throw new PdfError('Certifikát právě neplatí.')
 
   const { canceled, filePath } = await dialog.showSaveDialog(window!, {
     title: 'Uložit podepsaný dokument',
@@ -87,18 +91,17 @@ async function sign(request: SignRequest): Promise<OpenedPdf | null> {
   if (canceled || !filePath) return null
   if (await samePath(filePath, path)) throw new PdfError('Podepsaný dokument uložte pod jiným názvem, originál se nepřepisuje.')
 
-  const isEc = new X509Certificate(chosen.cert).publicKey.asymmetricKeyType === 'ec'
   const signed = await signPdf(bytes, {
     cert: chosen.cert, chain: chosen.chain, place: request.place,
     font: new Uint8Array(await readFile(join(resources, 'assets', 'NotoSans-Regular.ttf'))),
-    sign: (data) => store.sign(chosen.id, data, isEc),
+    sign: (data) => store.sign(chosen, data),
   })
-  const opened = await describe(filePath, signed)
-  const mine = opened.signatures.at(-1)
+  const inspection = await inspectPdf(signed)
+  const mine = inspection.signatures.at(-1)
   if (mine?.integrity !== 'ok' || !mine.coversWholeFile) throw new PdfError('Kontrola hotového podpisu selhala, soubor nebyl uložen.')
   await writeFile(filePath, signed)
   current = { path: filePath, bytes: signed }
-  return opened
+  return present(filePath, signed, inspection)
 }
 
 ipcMain.handle('open-dialog', () => attempt(async () => {
@@ -106,15 +109,29 @@ ipcMain.handle('open-dialog', () => attempt(async () => {
   return filePaths[0] ? open(filePaths[0]) : null
 }))
 ipcMain.handle('open-path', (_e, path: string) => attempt(() => open(path)))
-ipcMain.handle('certificates', () => attempt(async () => (await store.list())
-  .map((c) => toInfo(c.id, c.cert)).filter((c) => c.canSign)
-  .sort((a, b) => Number(b.usable) - Number(a.usable) || b.notAfter.localeCompare(a.notAfter))))
-ipcMain.handle('sign', (_e, request: SignRequest) => attempt(() => sign(request)))
+ipcMain.handle('certificates', () => attempt(listCerts))
+ipcMain.handle('sign', async (_e, request: SignRequest) => {
+  signing = true
+  const result = await attempt(() => sign(request))
+  signing = false
+  setImmediate(openPending) // až po odeslání výsledku
+  return result
+})
 
+/** Soubor od systému počká, dokud se okno nenačte nebo neskončí podepisování. */
 async function openFromSystem(path: string) {
-  if (!window) { pendingPath = path; if (app.isReady()) createWindow(); return }
-  if (!loaded) { pendingPath = path; return }
+  if (!window || !loaded || signing) {
+    pendingPath = path
+    if (!window && app.isReady()) createWindow()
+    return
+  }
   window.webContents.send('opened', await attempt(() => open(path)))
+}
+
+function openPending() {
+  const path = pendingPath
+  pendingPath = undefined
+  if (path) void openFromSystem(path)
 }
 
 function createWindow() {
@@ -126,9 +143,7 @@ function createWindow() {
   window.webContents.on('will-navigate', (e) => e.preventDefault())
   window.webContents.on('did-finish-load', () => {
     loaded = true
-    const path = pendingPath
-    pendingPath = undefined
-    if (path) void openFromSystem(path)
+    openPending()
   })
   window.on('closed', () => { window = undefined; current = undefined; loaded = false })
   void window.loadURL('app://pdfii/index.html')

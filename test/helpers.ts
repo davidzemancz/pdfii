@@ -29,7 +29,6 @@ export async function identity(type: 'rsa' | 'ec' = 'rsa', name = 'Žofie Přík
   const pkcs8 = Buffer.from(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey))
   return {
     cert: new Uint8Array(cert.toSchema(true).toBER()),
-    pkcs8,
     sign: async (d: Uint8Array) => new Uint8Array(createSign('sha256').update(d).sign({ key: pkcs8, format: 'der', type: 'pkcs8' })),
   }
 }

@@ -1,5 +1,5 @@
 import * as pdfjs from 'pdfjs-dist'
-import type { Api, CertInfo, OpenedPdf, Result, Signature } from '../shared.ts'
+import type { Api, CertInfo, OpenedPdf, Placement, Result, Signature } from '../shared.ts'
 
 declare const pdfii: Api
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -11,13 +11,13 @@ const STAMP = { width: 200, height: 60 } // velikost podpisu v bodech PDF
 const viewer = $('viewer')
 const pagesEl = $('pages')
 let opened: OpenedPdf | undefined
-let pdf: pdfjs.PDFDocumentProxy | undefined
 let task: pdfjs.PDFDocumentLoadingTask | undefined
 let scale = 1
-let views: { el: HTMLElement; page: pdfjs.PDFPageProxy; viewport: pdfjs.PageViewport }[] = []
+interface View { el: HTMLElement; page: pdfjs.PDFPageProxy; viewport: pdfjs.PageViewport; rendering?: pdfjs.RenderTask }
+let views: View[] = []
 let observer: IntersectionObserver | undefined
 let certs: CertInfo[] = []
-let placed: { page: number; rect: [number, number, number, number] } | undefined
+let placed: Placement | undefined
 let signing = false
 let busy = false
 
@@ -42,6 +42,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('cs-CZ')
 
 async function render(bytes: Uint8Array, keepScale = false) {
   observer?.disconnect()
+  views.forEach(release)
   await task?.destroy()
   pagesEl.replaceChildren()
   views = []
@@ -51,9 +52,14 @@ async function render(bytes: Uint8Array, keepScale = false) {
     data: bytes.slice(), cMapUrl: `${base}cmaps/`, standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/`, iccUrl: `${base}iccs/`,
   })
   task = loading
-  loading.onPassword = () => { void loading.destroy(); notify('Dokument je chráněný heslem a nelze ho zobrazit.') }
-  pdf = await loading.promise
-  const pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf!.getPage(i + 1)))
+  let pages: pdfjs.PDFPageProxy[] = []
+  try {
+    const pdf = await loading.promise
+    pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
+  } catch (e) {
+    if (task === loading) throw e
+  }
+  if (task !== loading) return // mezitím se otevřel jiný dokument
   if (!keepScale) {
     const width = Math.max(...pages.map((p) => p.getViewport({ scale: 1 }).width))
     scale = Math.min(1.6, Math.max(0.4, (viewer.clientWidth - 40) / width))
@@ -68,9 +74,10 @@ function layout() {
   $('zoom-value').textContent = `${Math.round(scale * 100)} %`
   observer = new IntersectionObserver((entries) => {
     for (const e of entries) {
-      if (!e.isIntersecting) continue
-      observer!.unobserve(e.target)
-      void draw(views.find((v) => v.el === e.target)!)
+      const view = views.find((v) => v.el === e.target)
+      if (!view) continue
+      if (e.isIntersecting) void draw(view)
+      else release(view)
     }
   }, { root: viewer, rootMargin: '600px' })
   for (const v of views) {
@@ -82,21 +89,29 @@ function layout() {
   showStamp()
 }
 
-async function draw(view: (typeof views)[number]) {
+async function draw(view: View) {
+  view.rendering?.cancel()
   const canvas = document.createElement('canvas')
   const viewport = view.page.getViewport({ scale: scale * devicePixelRatio })
   canvas.width = Math.floor(viewport.width)
   canvas.height = Math.floor(viewport.height)
-  const at = scale
-  try {
-    await view.page.render({ canvas, viewport }).promise
-  } catch (e) {
-    if (views.includes(view)) notify('Stránku se nepodařilo vykreslit.')
-    return
-  }
-  if (at !== scale || !views.includes(view)) return
+  const rendering = view.page.render({ canvas, viewport })
+  view.rendering = rendering
+  const failed = await rendering.promise.then(() => false, () => true)
+  if (view.rendering !== rendering) return // zrušeno nebo nahrazeno novějším
+  view.rendering = undefined
+  if (failed) { notify('Stránku se nepodařilo vykreslit.'); return }
   view.el.querySelector('canvas')?.remove()
   view.el.prepend(canvas)
+}
+
+/** Stránka mimo dohled: plátno A4 má na jemném displeji kolem 20 MB. */
+function release(view: View) {
+  view.rendering?.cancel()
+  view.rendering = undefined
+  const canvas = view.el.querySelector('canvas')
+  if (canvas) { canvas.width = canvas.height = 0; canvas.remove() }
+  view.page.cleanup()
 }
 
 function zoom(factor: number) {
@@ -124,20 +139,21 @@ async function show(result: Result<OpenedPdf | null>): Promise<boolean> {
   $('zoom').hidden = false
   listSignatures()
   updateButtons()
-  try { await render(opened.bytes) } catch { if ($('message').hidden) notify('Dokument se nepodařilo zobrazit.') }
+  await render(opened.bytes).catch((e) => {
+    notify(e?.name === 'PasswordException' ? 'Dokument je chráněný heslem a nelze ho zobrazit.' : 'Dokument se nepodařilo zobrazit.')
+  })
   return true
 }
 
 function updateButtons() {
-  $<HTMLButtonElement>('sign').disabled = !opened || !!opened.problem || opened.permission === 1 || signing || busy || !$('revision').hidden
+  $<HTMLButtonElement>('sign').disabled = !opened || opened.allowed === 'none' || signing || busy || !$('revision').hidden
   $<HTMLButtonElement>('open').disabled = busy
   $<HTMLButtonElement>('cancel').disabled = busy
-  const cert = certs.find((c) => c.id === $<HTMLSelectElement>('cert').value)
-  $<HTMLButtonElement>('confirm').disabled = busy || !cert?.usable || (visible() && !placed)
+  $<HTMLButtonElement>('confirm').disabled = busy || !selectedCert()?.usable || (visible() && !placed)
 }
 
 $('open').onclick = async () => { await show(await pdfii.openDialog()) }
-pdfii.onOpened((r) => { if (!busy) void show(r) })
+pdfii.onOpened((r) => { void show(r) })
 document.addEventListener('dragover', (e) => { e.preventDefault(); viewer.classList.add('drop') })
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) viewer.classList.remove('drop') })
 document.addEventListener('drop', async (e) => {
@@ -161,7 +177,7 @@ function listSignatures() {
   box.replaceChildren()
   if (!opened) return
   if (opened.problem) { box.append(el('p', opened.problem, 'muted')); return }
-  if (opened.permission === 1) box.append(el('p', 'Autor dokument uzamkl, další podpis už přidat nelze.', 'muted'))
+  if (opened.allowed === 'none') box.append(el('p', 'Autor dokument uzamkl, další podpis už přidat nelze.', 'muted'))
   if (!opened.signatures.length) { box.append(el('p', 'Dokument zatím nikdo elektronicky nepodepsal.', 'muted')); return }
   box.append(...opened.signatures.map(signatureCard))
   box.append(el('p', 'Odvolání certifikátů se nekontroluje.', 'muted'))
@@ -176,9 +192,10 @@ function signatureCard(s: Signature): HTMLElement {
 
   const checks = el('ul')
   const add = (level: 'ok' | 'warn' | 'bad', text: string) => checks.append(el('li', text, level))
-  if (s.integrity === 'ok') add('ok', 'Podpis sedí, podepsaný obsah se nezměnil')
-  else add(s.integrity === 'broken' ? 'bad' : 'warn', s.integrity === 'broken' ? `Podpis neplatí. ${s.problem ?? ''}` : `Nelze ověřit. ${s.problem ?? ''}`)
-  if (s.integrity === 'ok') {
+  if (s.integrity === 'broken') add('bad', `Podpis neplatí. ${s.problem ?? ''}`)
+  else if (s.integrity === 'unsupported') add('warn', `Nelze ověřit. ${s.problem ?? ''}`)
+  else {
+    add('ok', 'Podpis sedí, podepsaný obsah se nezměnil')
     if (s.coversWholeFile) add('ok', 'Pokrývá celý dokument')
     else add('warn', 'Po podpisu bylo do souboru něco přidáno, třeba další podpis')
     if (s.trusted) add('ok', 'Vydavateli certifikátu systém důvěřuje')
@@ -221,6 +238,8 @@ $('revision').querySelector('button')!.onclick = async () => {
 
 // --- Podepisování ------------------------------------------------------------
 
+const certSelect = $<HTMLSelectElement>('cert')
+const selectedCert = () => certs.find((c) => c.id === certSelect.value)
 const visible = () => $<HTMLInputElement>('visible').checked
 
 $('sign').onclick = async () => {
@@ -228,14 +247,13 @@ $('sign').onclick = async () => {
   if (!result.ok) { notify(result.error); return }
   certs = result.value
   if (!certs.length) { notify('V systému není žádný certifikát se soukromým klíčem. Nejdřív ho naimportujte do Klíčenky (macOS) nebo mezi osobní certifikáty (Windows).'); return }
-  const select = $<HTMLSelectElement>('cert')
-  select.replaceChildren(...certs.map((c) => {
+  certSelect.replaceChildren(...certs.map((c) => {
     const o = el('option', `${c.name} (${c.usable ? 'do' : 'neplatný,'} ${formatDate(c.notAfter)})`)
     o.value = c.id
     o.disabled = !c.usable
     return o
   }))
-  const locked = opened!.permission !== undefined
+  const locked = opened!.allowed === 'invisible'
   $<HTMLInputElement>('visible').checked = !locked
   $<HTMLInputElement>('visible').disabled = locked
   signing = true
@@ -245,16 +263,16 @@ $('sign').onclick = async () => {
 }
 
 function updateForm() {
-  const cert = certs.find((c) => c.id === $<HTMLSelectElement>('cert').value)
+  const cert = selectedCert()
   $('cert-info').textContent = cert ? [cert.organization, `Vydal: ${cert.issuer}`].filter(Boolean).join(' · ') : 'Žádný certifikát právě neplatí.'
   $('hint').textContent = !visible()
-    ? opened?.permission ? 'Autor dokument uzamkl, přidat lze jen neviditelný podpis.' : 'Podpis bude v souboru, ale na stránce nebude vidět.'
+    ? opened?.allowed === 'invisible' ? 'Autor dokument uzamkl, přidat lze jen neviditelný podpis.' : 'Podpis bude v souboru, ale na stránce nebude vidět.'
     : placed ? `Podpis bude na straně ${placed.page + 1}. Kliknutím jinam ho přesunete.` : 'Klikněte v dokumentu na místo, kam podpis patří.'
   pagesEl.classList.toggle('placing', signing && visible())
   showStamp()
   updateButtons()
 }
-$('cert').onchange = updateForm
+certSelect.onchange = updateForm
 $('visible').onchange = updateForm
 
 function stopSigning() {
@@ -318,11 +336,11 @@ $('sign-form').onsubmit = async (e) => {
   busy = true
   $('confirm').textContent = 'Podepisuji…'
   updateButtons()
-  const result = await pdfii.sign({ certId: $<HTMLSelectElement>('cert').value, place: visible() ? placed : undefined })
+  const result = await pdfii.sign({ certId: certSelect.value, place: visible() ? placed : undefined })
   busy = false
   $('confirm').textContent = 'Podepsat a uložit…'
   updateButtons()
-  if (await show(result)) {
+  if (await show(result) && result.ok && opened === result.value) {
     notify(`Podepsáno a uloženo jako ${opened!.name}.`, true)
     const page = opened!.signatures.at(-1)?.page
     if (page !== undefined) views[page]?.el.scrollIntoView({ block: 'center' })

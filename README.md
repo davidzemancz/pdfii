@@ -1,6 +1,6 @@
 # pdfii
 
-Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Nic nikam neposílá, nepotřebuje účet ani server.
+Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server.
 
 ## Co umí
 
@@ -24,6 +24,7 @@ Hlášení „Systém vydavatele certifikátu nezná“ znamená, že v systému
 
 - Podpis neobsahuje časové razítko, čas je z hodin počítače. Po vypršení certifikátu se proto hůř prokazuje, kdy podpis vznikl.
 - Nekontroluje se, zda byl certifikát odvolán.
+- Windows si při posuzování důvěry může od vydavatele stáhnout chybějící certifikát. Adresu určuje certifikát v dokumentu. Na macOS je stahování vypnuté.
 - PDF chráněná heslem nejdou podepsat.
 
 ## Instalace

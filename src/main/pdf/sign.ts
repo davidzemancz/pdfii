@@ -3,15 +3,18 @@ import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, type PDFFo
 import { buildCms, parseCert, sha256, type Sign } from './cms.ts'
 import { IncrementalUpdate, latin1, PdfError } from './incremental.ts'
 import { readName } from './names.ts'
-import { listFields, readPermission } from './fields.ts'
+import { listFields, readAllowed } from './fields.ts'
+
+/** Umístění viditelného podpisu v souřadnicích PDF. */
+export interface Placement { page: number; rect: [number, number, number, number] }
 
 export interface SignOptions {
   cert: Uint8Array
   chain?: Uint8Array[]
   sign: Sign
   font: Uint8Array
-  /** Umístění viditelného podpisu v souřadnicích PDF. Bez něj je podpis neviditelný. */
-  place?: { page: number; rect: [number, number, number, number] }
+  /** Bez umístění je podpis neviditelný. */
+  place?: Placement
   date?: Date
 }
 
@@ -37,9 +40,9 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
   const { doc, catalog } = update
   const { context } = doc
 
-  const permission = readPermission(doc)
-  if (permission === 1) throw new PdfError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
-  if (permission && place) throw new PdfError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
+  const allowed = readAllowed(doc)
+  if (allowed === 'none') throw new PdfError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
+  if (allowed === 'invisible' && place) throw new PdfError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
 
   const subject = readName(parseCert(cert).subject)
   const page = doc.getPages()[place?.page ?? 0]
@@ -86,7 +89,7 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
   const range = '[0 0000000000 0000000000 0000000000]'
   const before = `<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /Name ${PDFHexString.fromText(subject.name)} /M (${pdfDate(date)}) /ByteRange `
   const body = latin1(`${before}${range} /Contents <${'0'.repeat(room * 2)}> >>`)
-  const { bytes, bodyOffsets: [at] } = update.save([{ ref: sigRef, body }])
+  const { bytes, bodyAt: at } = update.save(sigRef, body)
 
   const gapStart = at + before.length + range.length + ' /Contents '.length
   const gapEnd = gapStart + room * 2 + 2

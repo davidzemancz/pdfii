@@ -33,7 +33,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #revision span { flex: 1; }
 aside { width: 320px; flex: none; overflow: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--line); }
 h2 { font-size: 15px; margin: 0 0 10px; }
-.muted, .sig dt { color: var(--muted); }
+.muted { color: var(--muted); }
 form { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
 form label { display: block; }
 form select { width: 100%; margin-top: 4px; }

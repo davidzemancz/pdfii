@@ -1,5 +1,11 @@
 name: build
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -34,7 +40,7 @@ jobs:
         run: |
           $c = New-SelfSignedCertificate -Subject 'CN=pdfii test' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256
           "PDFII_TEST_CERT=$($c.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
-      - run: node --test test/certstore.test.ts test/pdf.test.ts
+      - run: npm test
       - run: npx electron-builder --publish never
       - uses: actions/upload-artifact@v4
         with:

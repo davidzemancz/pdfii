@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createPublicKey, sign, verify, generateKeyPairSync, X509Certificate } from 'node:crypto'
+import { createPublicKey, sign, verify, generateKeyPairSync } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { createCertStore, p1363ToDer } from '../src/main/certstore/index.ts'
@@ -25,10 +25,9 @@ test('podpis přes systémové úložiště', { skip: !id }, async () => {
   const store = createCertStore(fileURLToPath(new URL('../native', import.meta.url)))
   const found = (await store.list()).find((c) => c.id === id)
   assert.ok(found, 'certifikát v úložišti chybí')
-  const isEc = new X509Certificate(found.cert).publicKey.asymmetricKeyType === 'ec'
-  const signed = await signPdf(await samplePdf(true), { ...found, font, sign: (d) => store.sign(found.id, d, isEc) })
+  const signed = await signPdf(await samplePdf(true), { ...found, font, sign: (d) => store.sign(found, d) })
   const [s] = (await inspectPdf(signed)).signatures
   assert.equal(s.integrity, 'ok', s.problem)
-  assert.equal(await store.checkTrust(s.certs, s.time), false, 'samopodepsaný certifikát nesmí být důvěryhodný')
-  await assert.rejects(store.sign('0'.repeat(40), new Uint8Array([1]), false), /není/)
+  assert.deepEqual(await store.checkTrust([{ certs: s.certs, time: s.time }, { certs: [new Uint8Array([1])] }]), [false, undefined], 'samopodepsaný certifikát nesmí být důvěryhodný')
+  await assert.rejects(store.sign({ ...found, id: '0'.repeat(40) }, new Uint8Array([1])), /není/)
 })
