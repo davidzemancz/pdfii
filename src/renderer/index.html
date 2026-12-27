@@ -9,22 +9,34 @@
 <body>
   <header>
     <button id="open">Otevřít</button>
-    <span id="name"></span>
+    <button id="close" hidden>Zavřít</button>
+    <div id="name"><button id="file" title="Přejmenovat" hidden></button><input id="rename" aria-label="Nový název souboru" spellcheck="false" autocomplete="off" hidden></div>
+    <output id="page-count" hidden></output>
     <div id="zoom" hidden>
       <button id="zoom-out" aria-label="Zmenšit">−</button>
       <output id="zoom-value"></output>
       <button id="zoom-in" aria-label="Zvětšit">+</button>
     </div>
+    <button id="find" title="Hledat" aria-label="Hledat" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zM10.3 10.3l4 4"/></svg></button>
     <button id="share" disabled>Sdílet</button>
     <button id="sign" class="primary" disabled>Podepsat</button>
   </header>
   <div id="update" role="status" hidden><span></span><button id="restart">Restartovat</button><button id="later" aria-label="Zavřít">×</button></div>
+  <div id="find-bar" role="search" hidden>
+    <input id="query" aria-label="Hledat v dokumentu" placeholder="Hledat v dokumentu" spellcheck="false" autocomplete="off">
+    <output id="found"></output>
+    <button id="previous" title="Předchozí" aria-label="Předchozí">↑</button>
+    <button id="next" title="Další" aria-label="Další">↓</button>
+    <button id="find-close" aria-label="Zavřít hledání">×</button>
+  </div>
   <main>
+    <nav id="thumbs" aria-label="Strany" hidden></nav>
     <div id="viewer" tabindex="0">
       <div id="empty">
         <h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p>
         <section id="pinned"><button id="add-folder" class="link">Přidat složku</button><h2>Oblíbené složky</h2><ul></ul></section>
         <section id="recent" hidden><h2>Poslední složky</h2><ul></ul></section>
+        <footer><a class="link" href="https://github.com/davidzemancz" target="_blank">github.com/davidzemancz</a></footer>
         <template id="folder"><li>
           <button class="folder"><span class="link"></span><span class="muted"></span></button>
           <button class="pin"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1.5h6M6 1.5v5l-2.5 3h9L10 6.5v-5M8 9.5v5"/></svg></button>
@@ -60,6 +72,10 @@
       <section>
         <h2>Podpisy v dokumentu</h2>
         <div id="signatures"></div>
+      </section>
+      <section id="info" hidden>
+        <h2>Vlastnosti dokumentu</h2>
+        <dl></dl>
       </section>
     </aside>
   </main>

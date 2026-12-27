@@ -15,6 +15,7 @@ export interface MenuActions {
 export const shareItems = (share: MenuActions['share']): MenuItemConstructorOptions[] => [
   { label: 'WhatsApp', click: () => share('whatsapp') },
   { label: 'E-mail (Outlook)', click: () => share('email') },
+  { label: 'Zkopírovat do schránky', click: () => share('copy') },
 ]
 
 /** Nabídka aplikace; na macOS je v systémové liště. */
@@ -57,7 +58,8 @@ export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpd
       label: 'Úpravy',
       submenu: [
         { role: 'undo', label: 'Zpět' }, { role: 'redo', label: 'Znovu' }, separator,
-        { role: 'cut', label: 'Vyjmout' }, { role: 'copy', label: 'Kopírovat' }, { role: 'paste', label: 'Vložit' }, { role: 'selectAll', label: 'Vybrat vše' },
+        { role: 'cut', label: 'Vyjmout' }, { role: 'copy', label: 'Kopírovat' }, { role: 'paste', label: 'Vložit' }, { role: 'selectAll', label: 'Vybrat vše' }, separator,
+        item('Najít', 'CmdOrCtrl+F', 'find', document),
       ],
     },
     {

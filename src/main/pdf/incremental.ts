@@ -2,8 +2,7 @@
 // jen nové a změněné objekty. Jen tak zůstanou platné podpisy, které už v souboru jsou.
 import { ParseSpeeds, PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFObject, PDFObjectParser, PDFRef, PDFStream, PDFName, PDFNumber } from 'pdf-lib'
 import { randomBytes } from 'node:crypto'
-
-export class PdfError extends Error {}
+import { UserError } from '../errors.ts'
 
 export const latin1 = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
 
@@ -14,13 +13,13 @@ export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
     return await PDFDocument.load(bytes, { updateMetadata: false, parseSpeed: ParseSpeeds.Fastest })
   } catch (e) {
     // Chyby pdf-lib jsou zkompilované do ES5, instanceof na nich nefunguje.
-    if (/encrypted/i.test(String(e))) throw new PdfError('Dokument je chráněný heslem, takže ho nelze podepsat ani v něm ověřit podpisy.')
-    throw new PdfError('Soubor se nepodařilo přečíst jako PDF.')
+    if (/encrypted/i.test(String(e))) throw new UserError('Dokument je chráněný heslem, takže ho nelze podepsat ani v něm ověřit podpisy.')
+    throw new UserError('Dokument se nepodařilo přečíst, soubor je zřejmě poškozený. Nelze ho podepsat ani v něm ověřit podpisy.')
   }
 }
 
 function readLastXref(bytes: Uint8Array, doc: PDFDocument): Xref {
-  const broken = () => new PdfError('PDF má poškozenou vnitřní strukturu (xref). Podpis by nešel bezpečně připojit.')
+  const broken = () => new UserError('Dokument má poškozenou vnitřní strukturu, podpis do něj nejde bezpečně přidat.')
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const at = buf.lastIndexOf('startxref')
   if (at < 0) throw broken()

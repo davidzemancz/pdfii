@@ -12,3 +12,10 @@ test('nastavení přežije restart a poškozený soubor nevadí', inTemp((dir) =
   writeFileSync(join(dir, 'settings.json'), '{')
   assert.deepEqual(createSettings(dir).read(), {})
 }))
+
+test('neúspěšné zapamatování akci nepřeruší, uložení volby uživatele chybu ohlásí', inTemp((dir) => {
+  writeFileSync(join(dir, 'soubor'), '')
+  const settings = createSettings(join(dir, 'soubor'))
+  settings.remember({ pdfFolder: '/smlouvy' })
+  assert.throws(() => settings.update({ logo: 'none' }))
+}))

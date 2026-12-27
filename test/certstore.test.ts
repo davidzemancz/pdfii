@@ -44,5 +44,5 @@ test('podpis přes systémové úložiště', { skip: !id }, async () => {
   const [s] = (await inspectPdf(signed)).signatures
   assert.equal(s.integrity, 'ok', s.problem)
   assert.deepEqual(await store.checkTrust([{ certs: s.certs, time: s.time }, { certs: [new Uint8Array([1])] }]), [false, undefined], 'samopodepsaný certifikát nesmí být důvěryhodný')
-  await assert.rejects(store.sign({ ...found, id: '0'.repeat(40) }, new Uint8Array([1])), /není/)
+  await assert.rejects(store.sign({ ...found, id: '0'.repeat(40) }, new Uint8Array([1])), (e: Error) => /není/.test(String(e.cause)))
 })

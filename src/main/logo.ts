@@ -2,6 +2,7 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { nativeImage } from 'electron'
+import { UserError } from './errors.ts'
 import type { LogoChoice, LogoInfo } from '../shared.ts'
 import type { SettingsStore } from './settings.ts'
 
@@ -31,7 +32,7 @@ export function createLogoStore(assets: string, userData: string, settings: Sett
     choose: (c: LogoChoice) => settings.update({ logo: c }),
     async importImage(path: string) {
       let image = nativeImage.createFromBuffer(await readFile(path))
-      if (image.isEmpty()) throw new Error('Obrázek se nepodařilo načíst. Použijte PNG nebo JPEG.')
+      if (image.isEmpty()) throw new UserError('Obrázek se nepodařilo načíst. Použijte PNG nebo JPEG.')
       const { width, height } = image.getSize()
       if (Math.max(width, height) > MAX) image = image.resize(width >= height ? { width: MAX, quality: 'best' } : { height: MAX, quality: 'best' })
       await mkdir(userData, { recursive: true })

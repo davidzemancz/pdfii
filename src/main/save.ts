@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { access, constants, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { access, constants, lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
+import { describeError, UserError } from './errors.ts'
 
 const real = (path: string) => realpath(path).catch(() => resolve(path))
 
@@ -18,7 +19,7 @@ export async function saveFile(path: string, bytes: Uint8Array, opened: { path: 
   const existing = await stat(target).catch(() => undefined)
   if (existing && target.toLowerCase() === (await real(opened.path)).toLowerCase()
     && Buffer.compare(await readFile(target), opened.bytes) !== 0) {
-    throw new Error('Dokument se od otevření změnil, proto nebyl přepsán. Otevřete ho znovu a podepište.')
+    throw new UserError('Dokument se od otevření změnil, proto nebyl přepsán. Otevřete ho znovu a podepište.')
   }
   const temporary = join(dirname(target), `.${basename(target)}.${randomBytes(4).toString('hex')}.tmp`)
   try {
@@ -26,6 +27,30 @@ export async function saveFile(path: string, bytes: Uint8Array, opened: { path: 
     await rename(temporary, target)
   } catch (e) {
     await rm(temporary, { force: true })
-    throw new Error(`Dokument se nepodařilo uložit (${(e as NodeJS.ErrnoException).code ?? e}). Není otevřený v jiném programu?`)
+    throw new UserError(`${describeError(e, 'Dokument se nepodařilo uložit.')} Zkuste ho uložit jako kopii do jiné složky.`)
   }
+}
+
+const windows = process.platform === 'win32'
+const FORBIDDEN = windows ? /[\\/:*?"<>|]/ : /[/:]/
+const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i // Windows takový soubor vytvoří, ale pak ho neotevře ani nesmaže
+const comparable = (path: string) => path.normalize('NFC').toLowerCase()
+
+/** Přejmenuje soubor v jeho složce a vrátí novou cestu. Příponu zachová, jiný soubor nepřepíše. */
+export async function renameFile(path: string, newName: string): Promise<string> {
+  const name = newName.replace(/[\x00-\x1f]/g, ' ').trim()
+  const [forbidden] = FORBIDDEN.exec(name) ?? []
+  if (forbidden) throw new UserError(`Název souboru nesmí obsahovat znak ${forbidden}`)
+  if (!name || name.startsWith('.')) throw new UserError('Název souboru nesmí být prázdný ani začínat tečkou.')
+  if (windows && RESERVED.test(name)) throw new UserError('Tento název Windows nepovoluje. Zvolte jiný.')
+  if (name.length > 250) throw new UserError('Název souboru je příliš dlouhý.')
+  const extension = extname(path)
+  const target = join(dirname(path), extname(name).toLowerCase() === extension.toLowerCase() ? name : name + extension)
+
+  const existing = await lstat(target).catch(() => undefined)
+  // Když se mění jen velikost písmen, najde se na většině disků ten samý soubor.
+  const itself = existing && comparable(target) === comparable(path) && existing.ino === (await lstat(path)).ino
+  if (existing && !itself) throw new UserError(`Soubor ${basename(target)} už ve složce je. Zvolte jiný název.`)
+  await rename(path, target)
+  return target
 }

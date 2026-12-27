@@ -18,11 +18,16 @@ export function createSettings(dir: string) {
   const read = (): Settings => {
     try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return {} } // zatím nic uloženo
   }
+  const update = (change: Settings) => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, JSON.stringify({ ...read(), ...change }))
+  }
   return {
     read,
-    update(change: Settings) {
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(file, JSON.stringify({ ...read(), ...change }))
+    update,
+    /** Pro to, co si aplikace pamatuje sama: když zápis selže, akce uživatele pokračuje. */
+    remember(change: Settings) {
+      try { update(change) } catch (e) { console.error('Nastavení:', e) }
     },
   }
 }

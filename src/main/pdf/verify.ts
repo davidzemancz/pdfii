@@ -2,6 +2,7 @@ import { constants, createHash, verify as verifySignature, X509Certificate } fro
 import * as asn1js from 'asn1js'
 import { PDFArray, PDFDict, PDFName, PDFNumber, type PDFPage } from 'pdf-lib'
 import * as pkijs from 'pkijs'
+import { describeError, UserError } from '../errors.ts'
 import { toArrayBuffer } from './cms.ts'
 import { listFields, readAllowed, text, type AllowedSignature } from './fields.ts'
 import { loadPdf } from './incremental.ts'
@@ -43,11 +44,10 @@ const SIGNATURE_HASHES: Record<string, string> = {
 }
 const RSA_PSS = '1.2.840.113549.1.1.10'
 
-class Unsupported extends Error {}
 
 function hashName(oid: string): string {
   const h = HASHES[oid]
-  if (!h) throw new Unsupported(`Neznámý algoritmus otisku ${oid}.`)
+  if (!h) throw new UserError(`Používá algoritmus, který aplikace nezná (${oid}).`)
   return h
 }
 const hash = (name: string, data: Uint8Array) => createHash(name).update(data).digest()
@@ -63,7 +63,7 @@ function attribute(attrs: pkijs.SignedAndUnsignedAttributes | undefined, type: s
 function openCms(data: Uint8Array, detached?: Uint8Array): Cms {
   const sd = new pkijs.SignedData({ schema: pkijs.ContentInfo.fromBER(toArrayBuffer(data)).content })
   const signer = sd.signerInfos[0]
-  if (!signer) throw new Unsupported('Podpis neobsahuje podepisujícího.')
+  if (!signer) throw new UserError('Chybí v něm údaje o podepisujícím.')
   const certs = (sd.certificates ?? []).filter((c) => c instanceof pkijs.Certificate)
   const cert = certs.find((c) => {
     if (signer.sid instanceof pkijs.IssuerAndSerialNumber) {
@@ -73,14 +73,14 @@ function openCms(data: Uint8Array, detached?: Uint8Array): Cms {
     const wanted = signer.sid?.valueBlock?.valueHexView ?? signer.sid?.valueBlock?.value?.[0]?.valueBlock?.valueHexView
     return ski && wanted && Buffer.compare(bytesOf(ski), Buffer.from(wanted)) === 0
   })
-  if (!cert) throw new Unsupported('Podpis neobsahuje certifikát podepisujícího.')
+  if (!cert) throw new UserError('Chybí v něm certifikát podepisujícího.')
 
   const digestHash = hashName(signer.digestAlgorithm.algorithmId)
   const content = sd.encapContentInfo.eContent ? bytesOf(sd.encapContentInfo.eContent) : undefined
   const digestAttr = attribute(signer.signedAttrs, '1.2.840.113549.1.9.4')
   const digest = digestAttr ? bytesOf(digestAttr) : undefined
   const signed = signer.signedAttrs ? Buffer.from(signer.signedAttrs.encodedValue) : content ?? detached
-  if (!signed) throw new Unsupported('Podpis neobsahuje podepsaná data.')
+  if (!signed) throw new UserError('Chybí v něm podepsaná data.')
 
   const signature = bytesOf(signer.signature)
   const der = Buffer.from(cert.toSchema().toBER())
@@ -101,7 +101,7 @@ function openCms(data: Uint8Array, detached?: Uint8Array): Cms {
 /** Ověří token RFC 3161 a vrátí jeho čas, pokud patří k `data`. */
 function openTimestamp(token: Uint8Array, data: Uint8Array): { ok: boolean; time: Date; cms: Cms } {
   const cms = openCms(token)
-  if (!cms.content) throw new Unsupported('Časové razítko nemá obsah.')
+  if (!cms.content) throw new UserError('Časové razítko je prázdné.')
   const tst = pkijs.TSTInfo.fromBER(toArrayBuffer(cms.content))
   const imprint = tst.messageImprint
   const matches = hash(hashName(imprint.hashAlgorithm.algorithmId), data).equals(bytesOf(imprint.hashedMessage))
@@ -157,7 +157,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     const r = array instanceof PDFArray ? array.asArray().map((n) => (n instanceof PDFNumber ? n.asNumber() : NaN)) : []
     const [start, a, b, c] = r
     if (r.length !== 4 || start !== 0 || !r.every((n) => Number.isInteger(n) && n >= 0) || b <= a || b + c > file.length) {
-      return fail('broken', 'Neplatný rozsah podepsaných dat.')
+      return fail('broken', 'Nejde určit, kterou část dokumentu chrání.')
     }
     // Nepodepsaná mezera smí obsahovat jen samotný podpis, jinak by v ní šlo něco schovat.
     const gap = Buffer.from(file.subarray(a, b)).toString('latin1')
@@ -166,7 +166,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     info.coversWholeFile = b + c === file.length
     const data = Buffer.concat([file.subarray(0, a), file.subarray(b, b + c)])
     const contents = Buffer.from(gap.replace(/[<>\s]/g, ''), 'hex')
-    const subFilter = String(value.lookup(PDFName.of('SubFilter')))
+    const subFilter = String(value.lookup(PDFName.of('SubFilter')) ?? '')
 
     let cms: Cms
     let ok: boolean
@@ -183,7 +183,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     } else if (subFilter === '/adbe.pkcs7.sha1') {
       cms = openCms(contents)
       ok = cms.ok && !!cms.content?.equals(hash('sha1', data))
-    } else return fail('unsupported', `Formát podpisu ${subFilter.slice(1)} aplikace nepodporuje.`)
+    } else return fail('unsupported', `Aplikace nepodporuje jeho formát (${subFilter.slice(1) || 'neuvedený'}).`)
 
     info.signer = readName(cms.cert.subject)
     info.issuer = readName(cms.cert.issuer)
@@ -209,6 +209,6 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     }
     return info
   } catch (e) {
-    return fail('unsupported', e instanceof Unsupported ? e.message : 'Podpis se nepodařilo přečíst.')
+    return fail('unsupported', describeError(e, 'Nepodařilo se ho přečíst.'))
   }
 }

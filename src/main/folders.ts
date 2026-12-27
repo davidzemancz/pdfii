@@ -16,7 +16,7 @@ export function createFolders(settings: SettingsStore) {
     const { pinnedFolders = [], recentFolders, pdfFolder } = settings.read()
     return { pinned: pinnedFolders, recent: recentFolders ?? (pdfFolder ? [pdfFolder] : []) }
   }
-  const setRecent = (folders: string[]) => settings.update({ recentFolders: folders.slice(0, MAX_RECENT) })
+  const setRecent = (folders: string[]) => settings.remember({ recentFolders: folders.slice(0, MAX_RECENT) })
   const without = (folders: string[], folder: string) => folders.filter((f) => f !== folder)
 
   return {

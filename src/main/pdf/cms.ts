@@ -2,6 +2,7 @@
 import { createHash, X509Certificate } from 'node:crypto'
 import * as asn1js from 'asn1js'
 import * as pkijs from 'pkijs'
+import { UserError } from '../errors.ts'
 
 const concat = (parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts))
 
@@ -44,7 +45,7 @@ export async function buildCms(digest: Uint8Array, cert: Uint8Array, chain: Uint
     keyType === 'rsa' ? seq(oid('1.2.840.113549.1.1.11'), NULL)
     : keyType === 'ec' ? seq(oid('1.2.840.10045.4.3.2'))
     : undefined
-  if (!signatureAlgorithm) throw new Error(`Nepodporovaný typ klíče: ${keyType}`)
+  if (!signatureAlgorithm) throw new UserError(`Certifikát má typ klíče, který aplikace nepodporuje (${keyType}). Vyberte jiný certifikát.`)
 
   const sha256Alg = seq(oid('2.16.840.1.101.3.4.2.1'))
   const attr = (type: string, value: Uint8Array) => seq(oid(type), der(0x31, value))

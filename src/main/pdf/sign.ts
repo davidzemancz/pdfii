@@ -1,7 +1,8 @@
 import fontkit from '@pdf-lib/fontkit'
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, type PDFFont, type PDFImage } from 'pdf-lib'
 import { buildCms, parseCert, sha256, type Sign } from './cms.ts'
-import { IncrementalUpdate, latin1, PdfError } from './incremental.ts'
+import { UserError } from '../errors.ts'
+import { IncrementalUpdate, latin1 } from './incremental.ts'
 import { readName } from './names.ts'
 import { listFields, readAllowed } from './fields.ts'
 
@@ -43,12 +44,12 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
   const { context } = doc
 
   const allowed = readAllowed(doc)
-  if (allowed === 'none') throw new PdfError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
-  if (allowed === 'invisible' && place) throw new PdfError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
+  if (allowed === 'none') throw new UserError('Autor dokument uzamkl certifikačním podpisem, který zakazuje jakékoli změny. Další podpis by ho zneplatnil.')
+  if (allowed === 'invisible' && place) throw new UserError('Autor dokument uzamkl certifikačním podpisem. Přidat lze jen neviditelný podpis.')
 
   const subject = readName(parseCert(cert).subject)
   const page = doc.getPages()[place?.page ?? 0]
-  if (!page) throw new PdfError('Strana pro místo podpisu neexistuje.')
+  if (!page) throw new UserError('Strana, na které má být podpis, v dokumentu není.')
 
   let ap: PDFRef | undefined
   if (place) {
@@ -102,7 +103,7 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
 
   const digest = sha256(Buffer.concat([bytes.subarray(0, gapStart), bytes.subarray(gapEnd)]))
   const cms = await buildCms(digest, cert, chain, options.sign)
-  if (cms.length > room) throw new Error('Podpis se nevešel do vyhrazeného místa.')
+  if (cms.length > room) throw new UserError('Podpis je větší, než aplikace umí do dokumentu uložit.')
   bytes.set(latin1(Buffer.from(cms).toString('hex')), gapStart + 1)
   return bytes
 }

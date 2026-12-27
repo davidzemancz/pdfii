@@ -22,7 +22,7 @@ export type LogoChoice = 'mline' | 'custom' | 'none'
 export interface Folders { pinned: string[]; recent: string[] }
 export interface LogoInfo { choice: LogoChoice; hasCustom: boolean; image?: string }
 /** Povely z nabídky aplikace. */
-export type Command = 'open' | 'sign' | 'zoom-in' | 'zoom-out' | 'zoom-fit'
+export type Command = 'open' | 'find' | 'sign' | 'zoom-in' | 'zoom-out' | 'zoom-fit'
 export interface UiState { document: boolean; canSign: boolean; busy: boolean }
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; cancelled?: boolean }
 
@@ -30,6 +30,10 @@ export interface Api {
   /** Bez složky začne dialog tam, odkud se naposledy vybíralo. */
   openDialog(folder?: string): Promise<Result<OpenedPdf | null>>
   openFile(file: File): Promise<Result<OpenedPdf | null>>
+  /** Zavře otevřený dokument. */
+  close(): void
+  /** Přejmenuje otevřený soubor na disku a vrátí jeho nový název. */
+  rename(name: string): Promise<Result<string>>
   /** Vrátí seznam složek; zadanou složku předtím připne nebo odepne. */
   folders(toggle?: string): Promise<Result<Folders>>
   /** Nechá vybrat složku a připne ji. */
@@ -39,6 +43,8 @@ export interface Api {
   /** Bez volby jen vrátí současné logo, `pick` nechá vybrat obrázek. */
   logo(choice?: LogoChoice | 'pick'): Promise<Result<LogoInfo>>
   shareMenu(): void
+  /** Vloží otevřený soubor do schránky. */
+  copyFile(): void
   /** Nainstaluje staženou verzi a znovu aplikaci spustí. */
   restart(): void
   setState(state: UiState): void

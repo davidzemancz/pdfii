@@ -8,14 +8,19 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 - U každého podpisu zvlášť ukáže, zda je neporušený, zda po něm do souboru něco přibylo, zda je vydavatel certifikátu důvěryhodný a odkud pochází čas.
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
 - Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
+- V textu dokumentu vyhledává (Ctrl+F, ⌘F), na velikosti písmen ani diakritice nezáleží. Text jde označit a zkopírovat.
+- Vlevo ukáže náhledy stran, nahoře číslo zobrazené strany a jejich počet.
+- Kliknutím na název dokumentu v záhlaví soubor přejmenujete.
+- Pod podpisy ukáže vlastnosti dokumentu: název, autora, data vytvoření a úpravy a další.
 - Podepsaný dokument uloží do původního souboru, na přání jako kopii.
 - Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené. Oblíbenou složku můžete také přidat sami.
 - Má světlý a tmavý vzhled. Řídí se systémem, nebo ho zvolíte v nabídce **Zobrazení > Vzhled**.
 - Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
+- Zkopíruje soubor do schránky, z nabídky **Sdílet** nebo klávesami Ctrl+C (⌘C), když není označený žádný text.
 
 ## Certifikát
 
-Aplikace používá certifikáty se soukromým klíčem ze systémového úložiště. Klíč ze systému nikdy nečte, o podpis jen požádá.
+Aplikace používá certifikáty se soukromým klíčem ze systémového úložiště. Klíč ze systému nikdy nečte, o podpis jen požádá. Naposledy vybraný certifikát si pamatuje a příště ho sama předvybere, pokud ještě platí.
 
 - **macOS:** soubor `.p12` nebo `.pfx` otevřete a naimportujte do Klíčenky. Při prvním podpisu se systém dvakrát zeptá na heslo ke Klíčence: jednou kvůli klíči, podruhé kvůli programu, který o podpis žádá. Když v obou oknech zvolíte **Vždy povolit**, příště už se ptát nebude a podepsat půjde bez hesla. Volba **Povolit** platí jen pro jeden podpis. Po aktualizaci aplikace se systém může zeptat znovu.
 - **Windows:** soubor `.pfx` otevřete a naimportujte pro aktuálního uživatele do úložiště Osobní.

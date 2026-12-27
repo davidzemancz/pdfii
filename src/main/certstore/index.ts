@@ -3,12 +3,13 @@ import { X509Certificate } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createCMSECDSASignature } from 'pkijs'
+import { failWith, UserError } from '../errors.ts'
 import { toArrayBuffer } from '../pdf/cms.ts'
 import { powershell } from '../powershell.ts'
 
 export interface StoredCert { id: string; cert: Uint8Array; chain: Uint8Array[] }
 export interface TrustRequest { certs: Uint8Array[]; time?: string }
-export class SigningCancelled extends Error {}
+export class SigningCancelled extends UserError {}
 
 const b64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 const toB64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
@@ -58,7 +59,8 @@ export function createCertStore(dir: string, caDir: string) {
     },
     /** Vrátí podpis SHA-256: RSA PKCS#1 v1.5, nebo ECDSA v DER. Na PIN se čeká až 5 minut. */
     async sign({ id, cert }: StoredCert, data: Uint8Array): Promise<Uint8Array> {
-      const signature = b64(await run(['sign', id], toB64(data), 300_000))
+      const signature = b64(await run(['sign', id], toB64(data), 300_000)
+        .catch(failWith('Systém podpis nevytvořil. Zkontrolujte, že je certifikát stále v počítači, případně že je připojený token nebo čipová karta, a zkuste to znovu.')))
       const fromDotNet = process.platform === 'win32' && new X509Certificate(cert).publicKey.asymmetricKeyType === 'ec'
       return fromDotNet ? p1363ToDer(signature) : signature
     },
