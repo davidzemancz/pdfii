@@ -31,7 +31,9 @@ jobs:
           security create-keychain -p test t.keychain
           security unlock-keychain -p test t.keychain
           security import t.p12 -k t.keychain -P test -A
-          security set-key-partition-list -S apple-tool:,apple:,unsigned: -s -k test t.keychain
+          # Bez otisku pomocného programu by Klíčenka čekala na potvrzení v dialogu.
+          hash=$(codesign -dvvv "$GITHUB_WORKSPACE/native/bin/certstore" 2>&1 | sed -n 's/^CDHash=//p')
+          security set-key-partition-list -S "apple-tool:,apple:,cdhash:$hash" -s -k test t.keychain
           security list-keychains -d user -s t.keychain login.keychain
           echo "PDFII_TEST_CERT=$(openssl x509 -in t.crt -noout -fingerprint -sha1 | sed 's/.*=//;s/://g')" >> "$GITHUB_ENV"
       - name: Testovací certifikát (Windows)
@@ -41,6 +43,7 @@ jobs:
           $c = New-SelfSignedCertificate -Subject 'CN=pdfii test' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256
           "PDFII_TEST_CERT=$($c.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding ascii
       - run: npm test
+        timeout-minutes: 3
       - run: npx electron-builder --publish never
       - uses: actions/upload-artifact@v4
         with:
