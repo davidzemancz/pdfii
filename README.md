@@ -5,20 +5,22 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 ## Co umí
 
 - Zobrazí PDF a všechny elektronické podpisy v něm, i z jiných programů.
-- U každého podpisu zvlášť ukáže, zda sedí, zda po něm do souboru něco přibylo, zda systém důvěřuje vydavateli certifikátu a odkud pochází čas.
+- U každého podpisu zvlášť ukáže, zda je neporušený, zda po něm do souboru něco přibylo, zda je vydavatel certifikátu důvěryhodný a odkud pochází čas.
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
-- Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné a originál se nepřepisuje.
+- Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
+- Podepsaný dokument uloží do původního souboru, na přání jako kopii.
+- Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
 
 ## Certifikát
 
 Aplikace používá certifikáty se soukromým klíčem ze systémového úložiště. Klíč ze systému nikdy nečte, o podpis jen požádá.
 
-- **macOS:** soubor `.p12` nebo `.pfx` otevřete a naimportujte do Klíčenky. Při podpisu se systém zeptá na heslo ke Klíčence.
+- **macOS:** soubor `.p12` nebo `.pfx` otevřete a naimportujte do Klíčenky. Při prvním podpisu se systém dvakrát zeptá na heslo ke Klíčence: jednou kvůli klíči, podruhé kvůli programu, který o podpis žádá. Když v obou oknech zvolíte **Vždy povolit**, příště už se ptát nebude a podepsat půjde bez hesla. Volba **Povolit** platí jen pro jeden podpis. Po aktualizaci aplikace se systém může zeptat znovu.
 - **Windows:** soubor `.pfx` otevřete a naimportujte pro aktuálního uživatele do úložiště Osobní.
 
 Tokeny a čipové karty by měly fungovat, pokud se jejich certifikát v systémovém úložišti objeví. Vyzkoušené to není.
 
-Hlášení „Systém vydavatele certifikátu nezná“ znamená, že v systému chybí kořenový certifikát vydavatele. Samotný podpis tím neplatný není. Kořenové certifikáty stahujte jen přímo od vydavatele.
+Aplikace důvěřuje stejným vydavatelům jako systém a navíc autoritám PostSignum, jejichž certifikáty má přiložené v `assets/ca`. Hlášení „Vydavatel certifikátu není důvěryhodný“ znamená, že v systému chybí kořenový certifikát vydavatele. Samotný podpis tím neplatný není. Kořenové certifikáty stahujte jen přímo od vydavatele.
 
 ## Omezení
 
@@ -50,4 +52,4 @@ Sestavuje se pro architekturu počítače, na kterém příkaz běží.
 
 ## Licence
 
-MIT. Písmo Noto Sans je pod licencí SIL OFL 1.1 (`assets/OFL.txt`).
+MIT. Písmo Noto Sans je pod licencí SIL OFL 1.1 (`assets/OFL.txt`). Na logo M-line (`assets/mline-logo.png`) se licence MIT nevztahuje.

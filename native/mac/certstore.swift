@@ -1,7 +1,8 @@
 // Přístup ke Klíčence macOS. Soukromý klíč nikdy neopustí systém.
 //   certstore list             -> JSON [{ id, cert, chain }]
 //   certstore sign <sha1>      stdin: data v base64 -> podpis v base64
-//   certstore trust            stdin: JSON [{ certs, time }] -> JSON [true | false | null]
+//   certstore trust            stdin: JSON { roots, requests: [{ certs, time }] } -> JSON [true | false | null]
+//                              `roots` platí jako důvěryhodné vedle kořenů systému
 import CryptoKit
 import Foundation
 import Security
@@ -55,7 +56,7 @@ case "list":
 
 case "sign":
     guard args.count == 3, let data = Data(base64Encoded: input(), options: .ignoreUnknownCharacters) else { fail("Chybné zadání.") }
-    guard let item = identities().first(where: { $0.id == args[2] }) else { fail("Certifikát v Klíčence není.") }
+    guard let item = identities().first(where: { $0.id == args[2] }) else { fail("Certifikát v úložišti není.") }
     var key: SecKey?
     let status = SecIdentityCopyPrivateKey(item.identity, &key)
     guard status == errSecSuccess, let key else { fail(message(status)) }
@@ -72,12 +73,19 @@ case "sign":
     print(signature.base64EncodedString())
 
 case "trust":
-    guard let requests = try? JSONSerialization.jsonObject(with: input()) as? [[String: Any]] else { fail("Chybné zadání.") }
+    guard let query = try? JSONSerialization.jsonObject(with: input()) as? [String: Any],
+          let requests = query["requests"] as? [[String: Any]] else { fail("Chybné zadání.") }
+    func decode(_ value: Any?) -> [SecCertificate] {
+        (value as? [String] ?? []).compactMap { Data(base64Encoded: $0) }.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+    }
+    let roots = decode(query["roots"])
     emit(requests.map { request -> Any in
         let list = request["certs"] as? [String] ?? []
-        let certs = list.compactMap { Data(base64Encoded: $0) }.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+        let certs = decode(list)
         guard !certs.isEmpty, certs.count == list.count else { return NSNull() }
         let trust = makeTrust(certs)
+        SecTrustSetAnchorCertificates(trust, roots as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, false)
         if let time = request["time"] as? Double { SecTrustSetVerifyDate(trust, Date(timeIntervalSince1970: time) as CFDate) }
         return SecTrustEvaluateWithError(trust, nil)
     })

@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createCMSECDSASignature } from 'pkijs'
 import { toArrayBuffer } from '../pdf/cms.ts'
+import { powershell } from '../powershell.ts'
 
 export interface StoredCert { id: string; cert: Uint8Array; chain: Uint8Array[] }
 export interface TrustRequest { certs: Uint8Array[]; time?: string }
@@ -11,15 +13,29 @@ export class SigningCancelled extends Error {}
 const b64 = (s: string) => new Uint8Array(Buffer.from(s, 'base64'))
 const toB64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 
-/** Rozhraní k systémovému úložišti; `dir` je složka s pomocnými programy. */
-export function createCertStore(dir: string) {
+/** Rozhraní k systémovému úložišti; `dir` je složka s pomocnými programy, `caDir` s certifikáty autorit, které systém nezná. */
+export function createCertStore(dir: string, caDir: string) {
+  const authorities = readdirSync(caDir).filter((f) => f.endsWith('.cer')).map((f) => new X509Certificate(readFileSync(join(caDir, f))))
+  const isRoot = (c: X509Certificate) => c.checkIssued(c)
+  const raw = (c: X509Certificate) => new Uint8Array(c.raw)
+
+  /** Doplní vydavatele, které systém v řetězu nenašel, aby byly součástí podpisu. */
+  function completeChain(cert: Uint8Array, chain: Uint8Array[]): Uint8Array[] {
+    const full = [...chain]
+    let last = new X509Certificate(chain.at(-1) ?? cert)
+    while (!isRoot(last)) {
+      const issuer = authorities.find((a) => last.checkIssued(a) && last.verify(a.publicKey))
+      if (!issuer) break
+      full.push(raw(issuer))
+      last = issuer
+    }
+    return full
+  }
+
   function run(args: string[], input = '', timeout = 30_000): Promise<string> {
-    const [file, prefix] = process.platform === 'win32'
-      ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(dir, 'win', 'certstore.ps1')]]
-      : [join(dir, 'bin', 'certstore'), []]
+    const [file, fileArgs] = process.platform === 'win32' ? powershell(join(dir, 'win', 'certstore.ps1'), ...args) : [join(dir, 'bin', 'certstore'), args]
     return new Promise((resolve, reject) => {
-      const child = spawn(file, [...prefix, ...args], { windowsHide: true, timeout })
+      const child = spawn(file, fileArgs, { windowsHide: true, timeout })
       let out = ''
       let err = ''
       child.stdout.setEncoding('utf8').on('data', (d) => { out += d })
@@ -38,7 +54,7 @@ export function createCertStore(dir: string) {
   return {
     async list(): Promise<StoredCert[]> {
       return (JSON.parse(await run(['list'])) as { id: string; cert: string; chain: string[] }[])
-        .map((c) => ({ id: c.id, cert: b64(c.cert), chain: c.chain.map(b64) }))
+        .map((c) => ({ id: c.id, cert: b64(c.cert), chain: completeChain(b64(c.cert), c.chain.map(b64)) }))
     },
     /** Vrátí podpis SHA-256: RSA PKCS#1 v1.5, nebo ECDSA v DER. Na PIN se čeká až 5 minut. */
     async sign({ id, cert }: StoredCert, data: Uint8Array): Promise<Uint8Array> {
@@ -49,7 +65,13 @@ export function createCertStore(dir: string) {
     /** Jeden proces pro všechny dotazy. `undefined` znamená, že systém důvěru neposoudil. */
     async checkTrust(requests: TrustRequest[]): Promise<(boolean | undefined)[]> {
       if (!requests.length) return []
-      const input = requests.map((r) => ({ certs: r.certs.map(toB64), time: r.time ? Date.parse(r.time) / 1000 : undefined }))
+      const encoded = (roots: boolean) => authorities.filter((a) => isRoot(a) === roots).map((a) => toB64(raw(a)))
+      const intermediates = encoded(false)
+      const input = {
+        roots: encoded(true),
+        // První je posuzovaný certifikát, ostatní jen pomáhají sestavit řetěz.
+        requests: requests.map((r) => ({ certs: r.certs.length ? [...r.certs.map(toB64), ...intermediates] : [], time: r.time ? Date.parse(r.time) / 1000 : undefined })),
+      }
       const answers: (boolean | null)[] = JSON.parse(await run(['trust'], JSON.stringify(input)))
       return answers.map((a) => a ?? undefined)
     },

@@ -13,3 +13,5 @@ native/bin/
 *.key
 *.pdf
 !test/fixtures/*.pdf
+# Veřejné certifikáty autorit PostSignum
+!assets/ca/*.cer

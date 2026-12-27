@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.ttf binary
 *.pdf binary
+*.cer binary
+*.png binary

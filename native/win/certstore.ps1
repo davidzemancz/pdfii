@@ -1,12 +1,17 @@
 ﻿# Přístup k úložišti certifikátů Windows (Aktuální uživatel > Osobní). Soukromý klíč neopustí systém.
 #   list             -> JSON [{ id, cert, chain }]
 #   sign <sha1>      stdin: data v base64 -> podpis v base64
-#   trust            stdin: JSON [{ certs, time }] -> JSON [true | false | null]
+#   trust            stdin: JSON { roots, requests: [{ certs, time }] } -> JSON [true | false | null]
+#                    `roots` platí jako důvěryhodné vedle kořenů systému
 # Soubor musí zůstat v UTF-8 s BOM, jinak Windows PowerShell 5.1 poškodí diakritiku.
 param([Parameter(Mandatory)][string]$Command, [string]$Id)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $x509 = 'System.Security.Cryptography.X509Certificates'
+
+function ConvertTo-Certificate([string]$Base64) {
+    New-Object "$x509.X509Certificate2" (, [Convert]::FromBase64String($Base64))
+}
 
 function New-Chain {
     $chain = New-Object "$x509.X509Chain"
@@ -46,14 +51,22 @@ try {
             [Console]::Out.Write([Convert]::ToBase64String($sig))
         }
         'trust' {
-            $requests = [Console]::In.ReadToEnd() | ConvertFrom-Json
-            $answers = @(foreach ($request in $requests) {
+            $query = [Console]::In.ReadToEnd() | ConvertFrom-Json
+            $roots = @($query.roots | ForEach-Object { ConvertTo-Certificate $_ })
+            $answers = @(foreach ($request in $query.requests) {
                 try {
-                    $certs = @($request.certs | ForEach-Object { New-Object "$x509.X509Certificate2" (, [Convert]::FromBase64String($_)) })
+                    $certs = @($request.certs | ForEach-Object { ConvertTo-Certificate $_ })
                     $chain = New-Chain
                     $certs | Select-Object -Skip 1 | ForEach-Object { [void]$chain.ChainPolicy.ExtraStore.Add($_) }
+                    $roots | ForEach-Object { [void]$chain.ChainPolicy.ExtraStore.Add($_) }
                     if ($request.time) { $chain.ChainPolicy.VerificationTime = ([DateTime]'1970-01-01').AddSeconds($request.time).ToLocalTime() }
-                    $chain.Build($certs[0])
+                    if ($chain.Build($certs[0])) { $true } else {
+                        # .NET Framework neumí přidat vlastní kořen. Přiložený kořen se uzná, jen když řetězu nic jiného nechybí.
+                        $other = @($chain.ChainStatus | Where-Object { $_.Status -ne 'UntrustedRoot' })
+                        $elements = $chain.ChainElements
+                        $root = [Convert]::ToBase64String($elements[$elements.Count - 1].Certificate.RawData)
+                        ($chain.ChainStatus.Count -gt 0) -and ($other.Count -eq 0) -and (@($query.roots) -contains $root)
+                    }
                 } catch { $null }
             })
             [Console]::Out.Write((ConvertTo-Json -InputObject $answers -Compress))

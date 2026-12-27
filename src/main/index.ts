@@ -1,17 +1,26 @@
-import { readFile, realpath, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, protocol } from 'electron'
-import type { CertInfo, OpenedPdf, Result, SignRequest } from '../shared.ts'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import type { CertInfo, Command, LogoChoice, OpenedPdf, Result, SignRequest, UiState } from '../shared.ts'
 import { createCertStore, SigningCancelled, type StoredCert } from './certstore/index.ts'
+import { createLogoStore } from './logo.ts'
+import { setMenu, shareItems, type MenuActions } from './menu.ts'
 import { allowsSigning, parseCert } from './pdf/cms.ts'
 import { PdfError } from './pdf/incremental.ts'
 import { readName } from './pdf/names.ts'
 import { signPdf } from './pdf/sign.ts'
 import { inspectPdf, type Inspection } from './pdf/verify.ts'
+import { isWritable, saveFile } from './save.ts'
+import { createSettings } from './settings.ts'
+import { shareFile } from './share.ts'
 
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
-const store = createCertStore(join(resources, 'native'))
+const native = join(resources, 'native')
+const assets = join(resources, 'assets')
+const store = createCertStore(native, join(assets, 'ca'))
+const settings = createSettings(app.getPath('userData'))
+const logos = createLogoStore(assets, app.getPath('userData'), settings)
 const rendererDir = join(__dirname, 'renderer')
 
 let window: BrowserWindow | undefined
@@ -44,6 +53,7 @@ async function open(path: string): Promise<OpenedPdf> {
     opened = { name: basename(path), bytes, allowed: 'none', signatures: [], problem }
   }
   current = { path, bytes }
+  app.addRecentDocument(path)
   return opened
 }
 
@@ -70,10 +80,17 @@ async function listCerts(): Promise<CertInfo[]> {
   return signingCerts.map(describeCert).sort((a, b) => Number(b.usable) - Number(a.usable) || b.notAfter.localeCompare(a.notAfter))
 }
 
-const samePath = async (a: string, b: string) => {
-  const real = (p: string) => realpath(p).catch(() => resolve(p))
-  const [x, y] = await Promise.all([real(a), real(b)])
-  return x.toLowerCase() === y.toLowerCase()
+/** Kam uložit podepsaný dokument. Jen pro čtení bývají třeba přílohy otevřené z pošty. */
+async function chooseTarget(path: string, copy: boolean): Promise<string | undefined> {
+  const writable = await isWritable(path)
+  if (!copy && writable) return path
+  const name = copy ? `${basename(path, extname(path))}-podepsano.pdf` : basename(path)
+  const { canceled, filePath } = await dialog.showSaveDialog(window!, {
+    title: 'Uložit podepsaný dokument',
+    defaultPath: join(writable ? dirname(path) : app.getPath('documents'), name),
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  })
+  return canceled || !filePath ? undefined : filePath
 }
 
 async function sign(request: SignRequest): Promise<OpenedPdf | null> {
@@ -83,30 +100,36 @@ async function sign(request: SignRequest): Promise<OpenedPdf | null> {
   if (!chosen) throw new PdfError('Certifikát už v úložišti není.')
   if (!describeCert(chosen).usable) throw new PdfError('Certifikát právě neplatí.')
 
-  const { canceled, filePath } = await dialog.showSaveDialog(window!, {
-    title: 'Uložit podepsaný dokument',
-    defaultPath: join(dirname(path), `${basename(path, extname(path))}-podepsano.pdf`),
-    filters: [{ name: 'PDF', extensions: ['pdf'] }],
-  })
-  if (canceled || !filePath) return null
-  if (await samePath(filePath, path)) throw new PdfError('Podepsaný dokument uložte pod jiným názvem, originál se nepřepisuje.')
+  const target = await chooseTarget(path, request.copy)
+  if (!target) return null
 
   const signed = await signPdf(bytes, {
     cert: chosen.cert, chain: chosen.chain, place: request.place,
-    font: new Uint8Array(await readFile(join(resources, 'assets', 'NotoSans-Regular.ttf'))),
+    font: new Uint8Array(await readFile(join(assets, 'NotoSans-Regular.ttf'))),
+    logo: request.place && await logos.read(),
     sign: (data) => store.sign(chosen, data),
   })
   const inspection = await inspectPdf(signed)
   const mine = inspection.signatures.at(-1)
-  if (mine?.integrity !== 'ok' || !mine.coversWholeFile) throw new PdfError('Kontrola hotového podpisu selhala, soubor nebyl uložen.')
-  await writeFile(filePath, signed)
-  current = { path: filePath, bytes: signed }
-  return present(filePath, signed, inspection)
+  if (mine?.integrity !== 'ok' || !mine.coversWholeFile) throw new PdfError('Kontrola hotového podpisu selhala, dokument nebyl uložen.')
+  await saveFile(target, signed, current)
+  current = { path: target, bytes: signed }
+  app.addRecentDocument(target)
+  return present(target, signed, inspection)
+}
+
+/** Dialog začíná ve složce, ze které se naposledy vybíralo. */
+async function pickFile(folder: 'pdfFolder' | 'imageFolder', name: string, extensions: string[]): Promise<string | undefined> {
+  const { filePaths: [path] } = await dialog.showOpenDialog(window!, {
+    properties: ['openFile'], filters: [{ name, extensions }], defaultPath: settings.read()[folder],
+  })
+  if (path) settings.update({ [folder]: dirname(path) })
+  return path
 }
 
 ipcMain.handle('open-dialog', () => attempt(async () => {
-  const { filePaths } = await dialog.showOpenDialog(window!, { properties: ['openFile'], filters: [{ name: 'PDF', extensions: ['pdf'] }] })
-  return filePaths[0] ? open(filePaths[0]) : null
+  const path = await pickFile('pdfFolder', 'PDF', ['pdf'])
+  return path ? open(path) : null
 }))
 ipcMain.handle('open-path', (_e, path: string) => attempt(() => open(path)))
 ipcMain.handle('certificates', () => attempt(listCerts))
@@ -117,6 +140,27 @@ ipcMain.handle('sign', async (_e, request: SignRequest) => {
   setImmediate(openPending) // až po odeslání výsledku
   return result
 })
+
+ipcMain.handle('logo', (_e, choice?: LogoChoice | 'pick') => attempt(async () => {
+  if (choice === 'pick') {
+    const path = await pickFile('imageFolder', 'Obrázky', ['png', 'jpg', 'jpeg'])
+    if (path) await logos.importImage(path)
+  } else if (choice) logos.choose(choice)
+  return logos.info()
+}))
+
+const actions: MenuActions = {
+  command: (command: Command) => window?.webContents.send('command', command),
+  share: async (target) => {
+    if (!current) return
+    const { path } = current
+    const result = await attempt(() => shareFile(native, target, path))
+    const text = result.ok ? result.value : `Sdílení se nepodařilo. ${result.error}`
+    if (text) window?.webContents.send('notice', text, result.ok)
+  },
+}
+ipcMain.on('share-menu', () => { if (current) Menu.buildFromTemplate(shareItems(actions.share)).popup({ window }) })
+ipcMain.on('state', (_e, state: UiState) => setMenu(state, actions))
 
 /** Soubor od systému počká, dokud se okno nenačte nebo neskončí podepisování. */
 async function openFromSystem(path: string) {
@@ -157,5 +201,7 @@ void app.whenReady().then(() => {
     if (!file.startsWith(rendererDir + sep)) return new Response(null, { status: 403 })
     return net.fetch(pathToFileURL(file).href)
   })
+  setMenu({ document: false, canSign: false, busy: false }, actions)
+  if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
   createWindow()
 })

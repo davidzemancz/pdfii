@@ -161,7 +161,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     }
     // Nepodepsaná mezera smí obsahovat jen samotný podpis, jinak by v ní šlo něco schovat.
     const gap = Buffer.from(file.subarray(a, b)).toString('latin1')
-    if (!/^<[0-9a-fA-F\s]*>$/.test(gap)) return fail('broken', 'V nepodepsané části souboru jsou cizí data.')
+    if (!/^<[0-9a-fA-F\s]*>$/.test(gap)) return fail('broken', 'V nepodepsané části dokumentu jsou cizí data.')
     info.revisionLength = b + c
     info.coversWholeFile = b + c === file.length
     const data = Buffer.concat([file.subarray(0, a), file.subarray(b, b + c)])
@@ -183,7 +183,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
     } else if (subFilter === '/adbe.pkcs7.sha1') {
       cms = openCms(contents)
       ok = cms.ok && !!cms.content?.equals(hash('sha1', data))
-    } else return fail('unsupported', `Formát podpisu ${subFilter.slice(1)} tento nástroj neumí ověřit.`)
+    } else return fail('unsupported', `Formát podpisu ${subFilter.slice(1)} aplikace nepodporuje.`)
 
     info.signer = readName(cms.cert.subject)
     info.issuer = readName(cms.cert.issuer)
@@ -199,7 +199,7 @@ function inspectSignature(file: Uint8Array, value: PDFDict, field: string): Sign
         try {
           const ts = openTimestamp(new Uint8Array(token.toBER()), cms.signature)
           if (ts.ok) useTimestamp(info, ts)
-          else info.problem ??= 'Přiložené časové razítko nesedí, čas je jen údaj podepisujícího.'
+          else info.problem ??= 'Přiložené časové razítko k podpisu nepatří, čas je z počítače podepisujícího.'
         } catch { info.problem ??= 'Přiložené časové razítko se nepodařilo ověřit.' }
       }
     }

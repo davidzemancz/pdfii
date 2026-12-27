@@ -15,7 +15,13 @@ export interface OpenedPdf {
   problem?: string
 }
 export interface CertInfo { id: string; name: string; organization?: string; issuer: string; notAfter: string; usable: boolean }
-export interface SignRequest { certId: string; place?: Placement }
+/** Bez `copy` se podpis uloží do původního souboru. */
+export interface SignRequest { certId: string; place?: Placement; copy: boolean }
+export type LogoChoice = 'mline' | 'custom' | 'none'
+export interface LogoInfo { choice: LogoChoice; hasCustom: boolean; image?: string }
+/** Povely z nabídky aplikace. */
+export type Command = 'open' | 'sign' | 'zoom-in' | 'zoom-out' | 'zoom-fit'
+export interface UiState { document: boolean; canSign: boolean; busy: boolean }
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; cancelled?: boolean }
 
 export interface Api {
@@ -23,5 +29,11 @@ export interface Api {
   openFile(file: File): Promise<Result<OpenedPdf | null>>
   certificates(): Promise<Result<CertInfo[]>>
   sign(request: SignRequest): Promise<Result<OpenedPdf | null>>
+  /** Bez volby jen vrátí současné logo, `pick` nechá vybrat obrázek. */
+  logo(choice?: LogoChoice | 'pick'): Promise<Result<LogoInfo>>
+  shareMenu(): void
+  setState(state: UiState): void
+  onCommand(callback: (command: Command) => void): void
+  onNotice(callback: (text: string, info: boolean) => void): void
   onOpened(callback: (result: Result<OpenedPdf | null>) => void): void
 }

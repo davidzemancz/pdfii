@@ -1,5 +1,5 @@
 import fontkit from '@pdf-lib/fontkit'
-import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, type PDFFont } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRef, type PDFFont, type PDFImage } from 'pdf-lib'
 import { buildCms, parseCert, sha256, type Sign } from './cms.ts'
 import { IncrementalUpdate, latin1, PdfError } from './incremental.ts'
 import { readName } from './names.ts'
@@ -15,6 +15,8 @@ export interface SignOptions {
   font: Uint8Array
   /** Bez umístění je podpis neviditelný. */
   place?: Placement
+  /** Obrázek PNG do viditelného podpisu. */
+  logo?: Uint8Array
   date?: Date
 }
 
@@ -46,15 +48,17 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
 
   const subject = readName(parseCert(cert).subject)
   const page = doc.getPages()[place?.page ?? 0]
-  if (!page) throw new PdfError('Stránka pro umístění podpisu neexistuje.')
+  if (!page) throw new PdfError('Strana pro místo podpisu neexistuje.')
 
   let ap: PDFRef | undefined
   if (place) {
     const lines = ['Elektronicky podepsal(a)', subject.name, subject.organization, humanDate(date)].filter((l) => l !== undefined)
     doc.registerFontkit(fontkit as any)
     const font = await doc.embedFont(options.font, { subset: true })
-    ap = appearance(update, font, lines, place.rect, ((page.getRotation().angle % 360) + 360) % 360)
+    const logo = options.logo && await doc.embedPng(options.logo)
+    ap = appearance(update, font, logo, lines, place.rect, ((page.getRotation().angle % 360) + 360) % 360)
     await font.embed()
+    await logo?.embed()
   }
 
   const names = new Set(listFields(doc).map((f) => f.name))
@@ -112,26 +116,39 @@ function append(update: IncrementalUpdate, dict: PDFDict, owner: PDFRef, key: st
   update.touch(array && current instanceof PDFRef ? current : owner)
 }
 
-function appearance(update: IncrementalUpdate, font: PDFFont, lines: string[], rect: number[], rotation: number): PDFRef {
+function appearance(update: IncrementalUpdate, font: PDFFont, logo: PDFImage | undefined, lines: string[], rect: number[], rotation: number): PDFRef {
   const [rw, rh] = [rect[2] - rect[0], rect[3] - rect[1]]
   const [w, h] = rotation % 180 ? [rh, rw] : [rw, rh]
-  const margin = 5
+  const margin = Math.min(5, w / 10, h / 10)
+  // Logo je vlevo od textu, v úzkém obdélníku nad ním.
+  const beside = w >= h * 1.2
+  let image = ''
+  let [left, top] = [margin, h - margin]
+  if (logo) {
+    const [maxW, maxH] = beside ? [(w - 2 * margin) * 0.35, h - 2 * margin] : [w - 2 * margin, (h - 2 * margin) * 0.4]
+    const { width: iw, height: ih } = logo.scaleToFit(maxW, maxH)
+    const x = beside ? margin : (w - iw) / 2
+    const y = beside ? (h - ih) / 2 : top - ih
+    image = `q ${[iw, 0, 0, ih, x, y].map((n) => n.toFixed(3)).join(' ')} cm /Logo Do Q\n`
+    if (beside) left += iw + margin * 1.4
+    else top -= ih + margin
+  }
   const scale = (i: number) => (i === 1 ? 1.35 : 1) // jméno je větší
   const widest = Math.max(...lines.map((l, i) => font.widthOfTextAtSize(l, 1) * scale(i)))
   const leading = 1.3
   const total = lines.reduce((s, _, i) => s + scale(i) * leading, 0)
-  const size = Math.min((w - 2 * margin) / widest, (h - 2 * margin) / total, 12)
-  let y = h - (h - total * size) / 2
-  let ops = `q 1 1 1 rg 0.12 0.3 0.6 RG 0.8 w 0.4 0.4 ${w - 0.8} ${h - 0.8} re B Q\nBT 0.08 0.16 0.32 rg\n`
+  const size = Math.min((w - left - margin) / widest, (top - margin) / total, 24)
+  let y = top - (top - margin - total * size) / 2
+  let ops = `q 1 1 1 rg 0.12 0.3 0.6 RG 0.8 w 0.4 0.4 ${w - 0.8} ${h - 0.8} re B Q\n${image}BT 0.08 0.16 0.32 rg\n`
   lines.forEach((l, i) => {
     const s = size * scale(i)
     y -= s * leading
-    ops += `/F1 ${s.toFixed(3)} Tf 1 0 0 1 ${margin} ${(y + s * 0.3).toFixed(3)} Tm ${font.encodeText(l)} Tj\n`
+    ops += `/F1 ${s.toFixed(3)} Tf 1 0 0 1 ${left.toFixed(3)} ${(y + s * 0.3).toFixed(3)} Tm ${font.encodeText(l)} Tj\n`
   })
   const a = (rotation * Math.PI) / 180
   const [c, s] = [Math.round(Math.cos(a)), Math.round(Math.sin(a))]
   return update.doc.context.register(update.doc.context.flateStream(`${ops}ET`, {
     Type: 'XObject', Subtype: 'Form', BBox: [0, 0, w, h], Matrix: [c, s, -s, c, 0, 0],
-    Resources: { Font: { F1: font.ref } },
+    Resources: { Font: { F1: font.ref }, ...(logo ? { XObject: { Logo: logo.ref } } : {}) },
   }))
 }

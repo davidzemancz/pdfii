@@ -8,35 +8,48 @@
 </head>
 <body>
   <header>
-    <button id="open">Otevřít PDF…</button>
+    <button id="open">Otevřít</button>
     <span id="name"></span>
     <div id="zoom" hidden>
       <button id="zoom-out" aria-label="Zmenšit">−</button>
       <output id="zoom-value"></output>
       <button id="zoom-in" aria-label="Zvětšit">+</button>
     </div>
+    <button id="share" disabled>Sdílet</button>
     <button id="sign" class="primary" disabled>Podepsat</button>
   </header>
   <main>
     <div id="viewer" tabindex="0">
-      <div id="empty"><h1>Otevřete smlouvu</h1><p>Přetáhněte sem PDF, nebo použijte tlačítko Otevřít PDF.</p></div>
-      <div id="revision" hidden><span></span><button>Zpět na celý dokument</button></div>
+      <div id="empty"><h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p></div>
+      <div id="revision" hidden><span></span><button>Zpět na aktuální verzi</button></div>
       <div id="pages"></div>
     </div>
+    <div id="sizer" role="separator" aria-orientation="vertical" aria-label="Šířka panelu s podpisy" tabindex="0" hidden></div>
     <aside id="side" hidden>
       <form id="sign-form" hidden>
         <h2>Podepsat dokument</h2>
         <label>Certifikát<select id="cert"></select></label>
         <p id="cert-info" class="muted"></p>
-        <label><input type="checkbox" id="visible" checked> Zobrazit podpis v dokumentu</label>
+        <label><input type="checkbox" id="visible" checked> Viditelný podpis</label>
         <p id="hint"></p>
+        <div id="logo-row">
+          <label>Logo<select id="logo">
+            <option value="mline">M-line</option>
+            <option value="custom" id="logo-custom" hidden>Vlastní</option>
+            <option value="none">Bez loga</option>
+            <option value="pick">Vybrat jiné</option>
+          </select></label>
+          <img id="logo-image" alt="" hidden>
+        </div>
+        <label><input type="checkbox" id="copy"> Uložit jako kopii</label>
+        <p id="save-info" class="muted"></p>
         <div class="row">
           <button type="button" id="cancel">Zrušit</button>
-          <button type="submit" id="confirm" class="primary">Podepsat a uložit…</button>
+          <button type="submit" id="confirm" class="primary">Podepsat a uložit</button>
         </div>
       </form>
       <section>
-        <h2>Podpisy</h2>
+        <h2>Podpisy v dokumentu</h2>
         <div id="signatures"></div>
       </section>
     </aside>
