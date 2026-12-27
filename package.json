@@ -28,6 +28,7 @@
   "build": {
     "appId": "io.github.pdfii",
     "productName": "pdfii",
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -51,7 +52,8 @@
     ],
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "category": "public.app-category.business",
       "identity": "-",

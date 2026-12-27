@@ -2,8 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LogoChoice } from '../shared.ts'
 
-/** `pdfFolder` a `imageFolder` jsou složky, ze kterých se naposledy vybíralo. */
-export interface Settings { logo?: LogoChoice; pdfFolder?: string; imageFolder?: string }
+/**
+ * `pdfFolder` a `imageFolder` jsou složky, ze kterých se naposledy vybíralo.
+ * `failedUpdate` je verze, kterou se nepodařilo nainstalovat.
+ */
+export interface Settings { logo?: LogoChoice; pdfFolder?: string; imageFolder?: string; autoUpdate?: boolean; failedUpdate?: string }
 export type SettingsStore = ReturnType<typeof createSettings>
 
 export function createSettings(dir: string) {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
 import type { CertInfo, Command, LogoChoice, OpenedPdf, Result, SignRequest, UiState } from '../shared.ts'
 import { createCertStore, SigningCancelled, type StoredCert } from './certstore/index.ts'
 import { createLogoStore } from './logo.ts'
@@ -14,6 +14,7 @@ import { inspectPdf, type Inspection } from './pdf/verify.ts'
 import { isWritable, saveFile } from './save.ts'
 import { createSettings } from './settings.ts'
 import { shareFile } from './share.ts'
+import { createUpdater, RELEASES } from './update.ts'
 
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
 const native = join(resources, 'native')
@@ -149,7 +150,22 @@ ipcMain.handle('logo', (_e, choice?: LogoChoice | 'pick') => attempt(async () =>
   return logos.info()
 }))
 
+const updater = createUpdater({
+  version: app.getVersion(), dir: join(app.getPath('userData'), 'update'), native, settings, fetch: (url) => net.fetch(url),
+  offerDownload: async (version) => {
+    const options = {
+      message: `Je k dispozici pdfii ${version}`,
+      detail: 'Aplikace se nemohla aktualizovat sama. Stáhněte novou verzi a přesuňte ji do složky Aplikace.',
+      buttons: ['Stáhnout', 'Později'], defaultId: 0, cancelId: 1,
+    }
+    const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
+    if (response === 0) void shell.openExternal(`${RELEASES}/latest`)
+  },
+})
+
 const actions: MenuActions = {
+  autoUpdate: updater.enabled,
+  setAutoUpdate: updater.setEnabled,
   command: (command: Command) => window?.webContents.send('command', command),
   share: async (target) => {
     if (!current) return
@@ -195,6 +211,7 @@ function createWindow() {
 
 app.on('open-file', (e, path) => { e.preventDefault(); void openFromSystem(path) })
 app.on('window-all-closed', () => app.quit())
+app.on('quit', updater.install)
 void app.whenReady().then(() => {
   protocol.handle('app', (request) => {
     const file = resolve(rendererDir, `.${decodeURIComponent(new URL(request.url).pathname)}`)
@@ -204,4 +221,5 @@ void app.whenReady().then(() => {
   setMenu({ document: false, canSign: false, busy: false }, actions)
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
   createWindow()
+  if (app.isPackaged) void updater.check()
 })

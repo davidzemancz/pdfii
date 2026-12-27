@@ -2,7 +2,7 @@ import { app, Menu, type MenuItemConstructorOptions } from 'electron'
 import type { Command, UiState } from '../shared.ts'
 import type { ShareTarget } from './share.ts'
 
-export interface MenuActions { command(command: Command): void; share(target: ShareTarget): void }
+export interface MenuActions { command(command: Command): void; share(target: ShareTarget): void; autoUpdate(): boolean; setAutoUpdate(on: boolean): void }
 
 export const shareItems = (share: MenuActions['share']): MenuItemConstructorOptions[] => [
   { label: 'WhatsApp', click: () => share('whatsapp') },
@@ -10,19 +10,20 @@ export const shareItems = (share: MenuActions['share']): MenuItemConstructorOpti
 ]
 
 /** Nabídka aplikace; na macOS je v systémové liště. */
-export function setMenu(state: UiState, { command, share }: MenuActions) {
+export function setMenu(state: UiState, { command, share, autoUpdate, setAutoUpdate }: MenuActions) {
   const mac = process.platform === 'darwin'
   const item = (label: string, accelerator: string, name: Command, enabled: boolean, extra: MenuItemConstructorOptions = {}): MenuItemConstructorOptions =>
     ({ label, accelerator, enabled, click: () => command(name), ...extra })
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   const when = (condition: boolean, entry: MenuItemConstructorOptions) => (condition ? [entry] : [])
   const { document } = state
+  const updates: MenuItemConstructorOptions = { label: 'Aktualizovat automaticky', type: 'checkbox', checked: autoUpdate(), click: (entry) => setAutoUpdate(entry.checked) }
 
   const template: MenuItemConstructorOptions[] = [
     ...when(mac, {
       label: app.name,
       submenu: [
-        { role: 'about', label: `O aplikaci ${app.name}` }, separator,
+        { role: 'about', label: `O aplikaci ${app.name}` }, updates, separator,
         { role: 'services', label: 'Služby' }, separator,
         { role: 'hide', label: `Skrýt ${app.name}` }, { role: 'hideOthers', label: 'Skrýt ostatní' }, { role: 'unhide', label: 'Zobrazit vše' }, separator,
         { role: 'quit', label: `Ukončit ${app.name}` },
@@ -37,6 +38,7 @@ export function setMenu(state: UiState, { command, share }: MenuActions) {
         item('Podepsat', 'CmdOrCtrl+Shift+S', 'sign', state.canSign),
         { label: 'Sdílet', enabled: document && !state.busy, submenu: shareItems(share) },
         separator,
+        ...when(!mac, updates),
         mac ? { role: 'close', label: 'Zavřít okno' } : { role: 'quit', label: 'Konec' },
       ],
     },

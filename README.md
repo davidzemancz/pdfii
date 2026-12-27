@@ -1,6 +1,6 @@
 # pdfii
 
-Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server.
+Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server. K internetu se připojuje jen kvůli aktualizacím.
 
 ## Co umí
 
@@ -36,6 +36,12 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 - **macOS:** po prvním pokusu o spuštění zvolte Nastavení systému > Soukromí a zabezpečení > Přesto otevřít.
 - **Windows:** v okně SmartScreen zvolte Další informace > Přesto spustit.
 
+## Aktualizace
+
+Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a nainstaluje po svém ukončení. Vypnout to jde v nabídce **Aktualizovat automaticky**.
+
+Na macOS musí být aplikace ve složce Aplikace. Když se nemůže vyměnit sama, nabídne ruční stažení.
+
 ## Vývoj
 
 Potřebujete Node.js 22.18 nebo novější, na macOS i Xcode Command Line Tools.
@@ -49,6 +55,17 @@ npm run dist       # instalátor do složky release/
 ```
 
 Sestavuje se pro architekturu počítače, na kterém příkaz běží.
+
+### Vydání nové verze
+
+```sh
+npm version minor   # zvýší verzi, vytvoří commit a tag
+git push --follow-tags
+```
+
+GitHub Actions z tagu sestaví instalátory a vydá je v Releases. Samotný push do `main` nic nevydává.
+
+Seznam souborů k aktualizaci podepisuje klíč Ed25519 uložený v tajné proměnné `PDFII_UPDATE_KEY`; veřejná část je v `src/main/update.ts`. Kdo má soukromý klíč a přístup k Releases, může uživatelům poslat vlastní program. Bez klíče už nainstalované aplikace žádnou další aktualizaci nepřijmou, proto ho zálohujte.
 
 ## Licence
 
