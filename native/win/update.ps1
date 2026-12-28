@@ -1,4 +1,4 @@
-﻿# Po ukončení aplikace potichu nainstaluje staženou aktualizaci, s -Restart pak aplikaci znovu spustí.
+﻿# Po ukončení aplikace nainstaluje staženou aktualizaci, s -Restart pak aplikaci znovu spustí.
 # Když se instalace nepovede, nechá vedle instalátoru soubor .failed; aplikace pak nabídne ruční stažení.
 # Soubor musí zůstat v UTF-8 s BOM, jinak Windows PowerShell 5.1 poškodí diakritiku.
 param([Parameter(Mandatory)][string]$Installer, [Parameter(Mandatory)][int]$AppPid, [Parameter(Mandatory)][string]$App, [switch]$Restart, [switch]$Wait)
@@ -20,7 +20,8 @@ if ($running) {
     exit
 }
 try {
-    $arguments = @('/S', '--updated')
+    # Bez /S instalátor ukáže okno s průběhem. Uživatel tak ví, proč aplikace chvíli chybí, a Windows se během instalace nevypnou.
+    $arguments = @('--updated')
     if ($Restart) { $arguments += '--force-run' }
     $process = Start-Process -FilePath $Installer -ArgumentList $arguments -PassThru
     [void]$process.Handle # jinak by ExitCode po skončení zůstal prázdný

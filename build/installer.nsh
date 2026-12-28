@@ -7,6 +7,13 @@
   WriteRegStr SHELL_CONTEXT "Software\pdfii\Capabilities\FileAssociations" ".pdf" "PDF"
   WriteRegStr SHELL_CONTEXT "Software\RegisteredApplications" "PDF" "Software\pdfii\Capabilities"
   !insertmacro UPDATEFILEASSOC
+  ; Kdo instalátor spustil sám, chce aplikaci hned používat. Po aktualizaci při ukončení se naopak spustit nesmí,
+  ; proto je v package.json runAfterFinish vypnuté; o tu na přání uživatele se stará --force-run.
+  ${ifNot} ${isUpdated}
+  ${andIfNot} ${Silent}
+    HideWindow
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
+  ${endIf}
 !macroend
 
 !macro customUnInstall

@@ -86,7 +86,7 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 
 Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Průběh stahování ukazuje dole na úvodní stránce. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**, tím se zahodí i verze, která už na instalaci čeká.
 
-Na Windows instalace po ukončení běží na pozadí a trvá i několik desítek sekund. Do té doby aplikaci znovu neotevírejte a počítač nevypínejte.
+Na Windows instalace po ukončení trvá i několik desítek sekund a její průběh ukazuje malé okno. Aplikaci otevřete, až zmizí. Z verze 0.6.0 a starších proběhne ještě potichu.
 
 Na macOS musí být aplikace ve složce Aplikace. Když se aplikace nemůže vyměnit sama nebo se instalace nepovede, nabídne příště ruční stažení.
 
@@ -115,11 +115,11 @@ npm version minor   # zvýší verzi, vytvoří commit a tag
 git push --follow-tags
 ```
 
-GitHub Actions z tagu sestaví instalátory a vydá je v Releases. Samotný push do `main` nic nevydává, jen vše sestaví a otestuje. Když vydání skončí chybou, stačí na GitHubu znovu spustit neúspěšnou úlohu, tag zůstává.
+GitHub Actions z tagu sestaví instalátory a počká, až vydání na GitHubu schválíte (Review deployments). Potom je vydá v Releases. Samotný push do `main` nic nevydává, jen vše sestaví a otestuje. Když vydání skončí chybou, stačí na GitHubu znovu spustit neúspěšnou úlohu, tag zůstává.
 
-Seznam souborů k aktualizaci podepisuje klíč Ed25519 uložený v tajné proměnné `PDFII_UPDATE_KEY`; veřejná část je v `src/main/update.ts`. Vznikl příkazem `openssl genpkey -algorithm ed25519`. Bez něj už nainstalované aplikace žádnou další aktualizaci nepřijmou, proto ho zálohujte. Vyměnit ho za jiný zatím nejde.
+Seznam souborů k aktualizaci podepisuje klíč Ed25519 uložený v tajné proměnné `PDFII_UPDATE_KEY` prostředí `release`; veřejná část je v `src/main/update.ts`. Vznikl příkazem `openssl genpkey -algorithm ed25519`. Bez něj už nainstalované aplikace žádnou další aktualizaci nepřijmou, proto ho zálohujte. Vyměnit ho za jiný zatím nejde.
 
-K vydání aktualizace stačí právo zapisovat do repozitáře: tag vytvoří kdokoli, kdo ho má, a klíč doplní GitHub Actions. Klíč je proto vhodné přesunout do prostředí (environment) `release`, které schvaluje vlastník.
+Klíč patří do prostředí (environment) `release`, ne mezi tajné proměnné celého repozitáře. Prostředí ho vydá jen tagu `v*` a až po schválení vlastníkem, takže k vydání aktualizace nestačí právo zapisovat do repozitáře.
 
 ## Licence
 

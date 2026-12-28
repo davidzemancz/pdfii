@@ -131,7 +131,7 @@ function openAfterExit(app: string, pid: number) {
 }
 
 /**
- * Spustí skript, který počká na konec procesu `pid`, potichu nainstaluje novou verzi programu `app` a na přání ji spustí.
+ * Spustí skript, který počká na konec procesu `pid`, nainstaluje novou verzi programu `app` a na přání ji spustí. Průběh ukazuje okno instalátoru.
  * Chybu ohlásí, jen když se skript nespustí. Jak instalace dopadla, se pozná až při příštím spuštění podle `failureMark`.
  */
 export function installOnWindows(native: string, installer: string, app: string, pid: number, restart: boolean) {

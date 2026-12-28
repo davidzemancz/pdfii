@@ -3,8 +3,12 @@
 //   certstore sign <sha1>      stdin: data v base64 -> podpis v base64
 //   certstore trust            stdin: JSON { roots, requests: [{ certs, time }] } -> JSON [true | false | null]
 //                              `roots` platí jako důvěryhodné vedle kořenů systému
+// Návratový kód: 0 hotovo, 2 zrušil uživatel, jiný je chyba s textem na chybovém výstupu.
+// Svolení „Vždy povolit“ v Klíčence platí jen pro nezměněný program, po každé změně se systém uživatelů zeptá znovu.
 import CryptoKit
+import CryptoTokenKit
 import Foundation
+import LocalAuthentication
 import Security
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
@@ -18,6 +22,17 @@ func emit(_ value: Any) {
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: value))
 }
 func input() -> Data { FileHandle.standardInput.readDataToEndOfFile() }
+
+/// Podpis zrušil sám uživatel. Stejné číslo znamená v každé části systému něco jiného, třeba -2 je u tokenu ztracené spojení.
+func isCancelled(_ error: CFError) -> Bool {
+    let code = CFErrorGetCode(error)
+    switch CFErrorGetDomain(error) as String {
+    case NSOSStatusErrorDomain: return code == errSecUserCanceled || code == errSecAuthFailed // druhé je i odmítnutí v dotazu Klíčenky
+    case LAError.errorDomain: return code == LAError.Code.userCancel.rawValue
+    case TKError.errorDomain: return code == TKError.Code.canceledByUser.rawValue
+    default: return false
+    }
+}
 
 func identities() -> [(identity: SecIdentity, cert: SecCertificate, der: Data, id: String)] {
     let query: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true]
@@ -66,9 +81,7 @@ case "sign":
     var error: Unmanaged<CFError>?
     guard let signature = SecKeyCreateSignature(key, algorithm, data as CFData, &error) as Data? else {
         let e = error!.takeRetainedValue()
-        let code = CFErrorGetCode(e)
-        let cancelled = [Int(errSecUserCanceled), Int(errSecAuthFailed), -2 /* zrušení v LocalAuthentication */].contains(code)
-        fail(CFErrorCopyDescription(e) as String, code: cancelled ? 2 : 1)
+        fail(CFErrorCopyDescription(e) as String, code: isCancelled(e) ? 2 : 1)
     }
     print(signature.base64EncodedString())
 
