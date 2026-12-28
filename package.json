@@ -1,7 +1,7 @@
 {
   "name": "pdfii",
   "productName": "PDF",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Zobrazení a podepsání PDF certifikátem ze systémového úložiště (macOS, Windows)",
   "license": "MIT",
   "private": true,
