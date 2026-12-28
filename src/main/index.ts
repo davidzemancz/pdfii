@@ -1,6 +1,6 @@
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, shell, type BrowserWindowConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, screen, session, shell, type BrowserWindowConstructorOptions } from 'electron'
 import type { Command, DraggedTab, LogoChoice, OpenedPdf, Opening, Report, Result, SignRequest, UiState } from '../shared.ts'
 import { createCertStore, SigningCancelled } from './certstore/index.ts'
 import { isDefaultApp, makeDefaultApp } from './default-app.ts'
@@ -9,7 +9,8 @@ import { describeError, UserError } from './errors.ts'
 import { createFolders } from './folders.ts'
 import { createLogoStore } from './logo.ts'
 import { setMenu, shareItems, type MenuActions } from './menu.ts'
-import { exists, isFolder, isWritable, renameFile } from './save.ts'
+import { createOpener } from './opening.ts'
+import { exists, isFolder, isUnchanged, isWritable, renameFile } from './save.ts'
 import { createSettings } from './settings.ts'
 import { shareFile } from './share.ts'
 import { copyName, createSigning, type ListedCert, type Target } from './signing.ts'
@@ -26,8 +27,13 @@ const startFiles = process.argv.slice(app.isPackaged ? 1 : 2).filter((a) => a.to
 if (app.isPackaged && !app.requestSingleInstanceLock({ files: startFiles })) app.exit()
 
 // Bez této obsluhy by Electron ukázal anglické okno s výpisem kódu.
+let reporting = false // opakovaná chyba by otevírala jedno okno přes druhé a aplikaci by nešlo ani ukončit
 process.on('uncaughtException', (e) => {
-  dialog.showErrorBox('Něco se nepovedlo', describeError(e, 'Zkuste to znovu. Pokud to nepomůže, aplikaci ukončete a znovu otevřete.'))
+  const text = describeError(e, 'Zkuste to znovu. Pokud to nepomůže, aplikaci ukončete a znovu otevřete.')
+  if (reporting) return
+  reporting = true
+  dialog.showErrorBox('Něco se nepovedlo', text)
+  reporting = false
 })
 
 const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
@@ -39,8 +45,12 @@ const logos = createLogoStore(assets, app.getPath('userData'), settings)
 const signing = createSigning(assets, createCertStore(native, join(assets, 'ca')), logos)
 const rendererDir = join(__dirname, 'renderer')
 
+/** Co smí stránka a její workery načíst; stejné pravidlo je v index.html. */
+const POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:"
+
 const OPEN_FAILED = 'Dokument se nepodařilo otevřít.'
 const FOLDERS_FAILED = 'Seznam složek se nepodařilo uložit.'
+const STILL_SIGNING = 'Dokument se právě podepisuje. Počkejte, až podpis skončí, nebo ho v okně systému zrušte.'
 
 let sharing = false // podržené Ctrl+C by jinak spouštělo jedno kopírování přes druhé
 let choosingDefault = false // systém by se ptal víckrát najednou
@@ -60,40 +70,14 @@ const documents = createDocuments<Report>(async ({ bytes }) => {
 const present = ({ path, bytes, version, report }: OpenFile<Report>): OpenedPdf =>
   ({ version, name: basename(path), folder: dirname(path), bytes, ...report })
 
+/** Otevře soubor. Když už otevřený je a nezměnil se, `pdf` chybí: jeho okno obsah má. */
 async function open(path: string): Promise<Opening> {
   const { id, file } = await documents.open(path)
   remember(path)
   return { id, pdf: file && present(file) }
 }
 
-let opening = Promise.resolve()
-const waiting: (AppWindow | undefined)[] = [] // požadovaná okna dokumentů, které teprve přijdou na řadu
-/** Otevře dokumenty jeden po druhém, aby karty zůstaly v pořadí, a každý hned předá oknu. Už otevřený ukáže tam, kde je. */
-function openFiles(paths: string[], wanted?: AppWindow): Promise<void> {
-  waiting.push(...paths.map(() => wanted))
-  opening = opening.then(async () => {
-    for (const path of paths) {
-      const result = await attempt(`Soubor ${basename(path)} se nepodařilo otevřít.`, () => open(path))
-      waiting.shift()
-      const target = wanted && !wanted.window.isDestroyed() ? wanted : windows.active() ?? windows.open()
-      const owner = result.ok ? windows.owner(result.value.id) ?? target : target
-      if (result.ok) {
-        owner.documents.add(result.value.id)
-        result.value.background = owner === target && waiting.includes(wanted)
-      }
-      owner.send('opened', result)
-      if (owner !== target) owner.show()
-    }
-  })
-  return opening
-}
-
-function remember(path: string) {
-  app.addRecentDocument(path)
-  folders.remember(path)
-}
-
-/** `failure` je hláška pro chyby, které vlastní text pro uživatele nemají. */
+/** Výsledek akce pro okno. `failure` je hláška pro chyby, které vlastní text pro uživatele nemají. */
 async function attempt<T>(failure: string, work: () => Promise<T>): Promise<Result<T>> {
   try {
     return { ok: true, value: await work() }
@@ -102,7 +86,12 @@ async function attempt<T>(failure: string, work: () => Promise<T>): Promise<Resu
   }
 }
 
-/** Kam uložit podepsaný dokument. Jen pro čtení bývají třeba přílohy otevřené z pošty. */
+function remember(path: string) {
+  app.addRecentDocument(path)
+  folders.remember(path)
+}
+
+/** Kam uložit podepsaný dokument; nic nevrátí, když si to uživatel rozmyslel. Jen pro čtení bývají třeba přílohy otevřené z pošty. */
 async function chooseTarget(parent: AppWindow, path: string, copy: boolean): Promise<Target | undefined> {
   const writable = await isWritable(path)
   if (!copy && writable) return { path, replace: true }
@@ -152,6 +141,8 @@ async function pickFiles(parent: AppWindow, setting: 'pdfFolder' | 'imageFolder'
 
 ipcMain.handle('open-dialog', (e, folder?: string) => attempt(OPEN_FAILED, async () => {
   const parent = windows.of(e)!
+  const { pinned, recent } = folders.list()
+  if (folder && ![...pinned, ...recent].includes(folder)) throw new Error('Složka není v seznamu.')
   if (folder && !await isFolder(folder)) {
     folders.forget(folder)
     throw new UserError(`Složka ${folder} není dostupná.`)
@@ -200,9 +191,8 @@ const updater = createUpdater({
   onChange: (state) => windows.broadcast('update', state),
 })
 ipcMain.on('restart', () => {
-  if (documents.isSigning()) return
-  updater.restartAfterInstall()
-  app.quit()
+  if (!documents.isSigning()) updater.restartAfterInstall()
+  app.quit() // během podpisu to odmítne before-quit
 })
 
 /** Podle toho úvodní stránka nabídne nastavení výchozí aplikace. Když to nejde zjistit, nenabídne ho. */
@@ -238,7 +228,11 @@ const actions: MenuActions = {
     const id = shown?.state.document
     if (!shown || id === undefined || sharing) return
     sharing = true
-    const result = await attempt('Dokument se nepodařilo sdílet.', async () => shareFile(native, target, documents.get(id).path))
+    const result = await attempt('Dokument se nepodařilo sdílet.', async () => {
+      const file = documents.get(id)
+      if (!await isUnchanged(file)) throw new UserError('Soubor se od otevření změnil. Otevřete ho znovu a zkontrolujte, co posíláte.')
+      return shareFile(native, target, file.path)
+    })
     sharing = false
     const text = result.ok ? result.value : result.error
     if (text) shown.send('notice', text, result.ok)
@@ -255,7 +249,26 @@ const windows = createWindows({
   create: createWindow,
   onActive: (state) => setMenu(state, actions),
   onClosed: (ids) => { for (const id of ids) documents.close(id) },
+  canClose(w) {
+    if (!documents.isSigning(w.documents)) return true
+    w.send('notice', STILL_SIGNING, true) // výsledek podpisu by se neměl kde ukázat
+    return false
+  },
+  onCrash(w, again) {
+    w.state = { several: false, canSign: false, busy: false }
+    if (again) {
+      for (const id of w.documents) documents.close(id)
+      w.documents.clear()
+      w.send('notice', 'Zobrazení dokumentu opakovaně selhalo, dokumenty v tomto okně se proto zavřely. Soubory na disku zůstaly beze změny.', false)
+      return
+    }
+    const ids = [...w.documents]
+    ids.forEach((id, i) => w.send('opened', { ok: true, value: { id, pdf: present(documents.get(id)), background: i < ids.length - 1 } }))
+    w.send('notice', 'Zobrazení dokumentu neočekávaně skončilo a načetlo se znovu.', true)
+  },
 })
+/** Otevře dokumenty a každý hned předá oknu. */
+const { openFiles, after } = createOpener({ open, attempt, windows })
 
 ipcMain.on('close', (e, id: number) => {
   documents.close(id)
@@ -294,7 +307,7 @@ nativeTheme.on('updated', () => windows.all().forEach((w) => w.window.setBackgro
 function createWindow(options?: BrowserWindowConstructorOptions): BrowserWindow {
   const window = new BrowserWindow({
     width: 1200, height: 860, ...options, minWidth: 760, minHeight: 500, title: app.name, backgroundColor: background(),
-    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url === REPOSITORY) void shell.openExternal(url) // odkaz na úvodní stránce
@@ -308,17 +321,27 @@ function createWindow(options?: BrowserWindowConstructorOptions): BrowserWindow 
 app.on('open-file', (e, path) => { e.preventDefault(); openFromSystem([path]) })
 app.on('second-instance', (_e, _argv, _folder, data) => openFromSystem((data as { files: string[] }).files))
 app.on('window-all-closed', () => app.quit())
+app.on('before-quit', (e) => {
+  if (!documents.isSigning()) return
+  e.preventDefault()
+  windows.active()?.send('notice', STILL_SIGNING, true)
+})
 app.on('quit', updater.install)
-opening = app.whenReady().then(() => {
-  protocol.handle('app', (request) => {
+after(app.whenReady().then(() => {
+  protocol.handle('app', async (request) => {
     const file = resolve(rendererDir, `.${decodeURIComponent(new URL(request.url).pathname)}`)
     if (!file.startsWith(rendererDir + sep)) return new Response(null, { status: 403 })
-    return net.fetch(pathToFileURL(file).href)
+    const response = await net.fetch(pathToFileURL(file).href)
+    // Pravidla z index.html neplatí pro pdf.worker.mjs, který cizí PDF zpracovává.
+    response.headers.set('Content-Security-Policy', POLICY)
+    return response
   })
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false)) // kamera, poloha a další, nic z toho není potřeba
+  session.defaultSession.setSpellCheckerEnabled(false) // slovníky by se na Windows stahovaly z internetu
   nativeTheme.themeSource = actions.theme()
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
   windows.open()
   void announceDefault()
   void updater.check()
-})
+}))
 void openFiles(startFiles)

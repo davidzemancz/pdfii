@@ -1,9 +1,40 @@
-import type { PDFPage } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFPage } from 'pdf-lib'
 import type { Placement } from './sign.ts'
 
 /** Obdélník na straně tak, jak ji uživatel vidí: v bodech od jejího levého horního rohu. */
 export interface Box { x: number; y: number; width: number; height: number }
 type Rect = Placement['rect']
+
+/**
+ * Strany ve stejném pořadí jako v pdf.js; pdf-lib vynechává ty, které nemají uvedený typ. `nodes` jsou odkazy na všechny uzly
+ * stromu stran. `regular` znamená, že souhlasí i uvedené počty stran, podle kterých pdf.js stranu hledá.
+ */
+export function pageTree(doc: PDFDocument): { pages: PDFDict[]; nodes: PDFRef[]; regular: boolean } {
+  const pages: PDFDict[] = []
+  const nodes: PDFRef[] = []
+  const seen = new Set<PDFDict>()
+  let regular = true
+  const name = PDFName.of
+  const walk = (dict: unknown, depth: number) => {
+    // Strom stran, který se vrací sám do sebe, by se procházel téměř bez konce.
+    if (!(dict instanceof PDFDict) || seen.has(dict) || depth > 100) throw new Error('Poškozený strom stran.')
+    seen.add(dict)
+    const kids = dict.lookup(name('Kids'))
+    if (dict.lookup(name('Type')) === name('Page') || !(kids instanceof PDFArray)) { pages.push(dict); return }
+    const before = pages.length
+    for (let i = 0; i < kids.size(); i++) {
+      const ref = kids.get(i)
+      if (ref instanceof PDFRef) nodes.push(ref)
+      walk(kids.lookup(i), depth + 1)
+    }
+    const count = dict.lookup(name('Count'))
+    regular &&= count instanceof PDFNumber && count.asNumber() === pages.length - before
+  }
+  const root = doc.catalog.get(name('Pages'))
+  if (root instanceof PDFRef) nodes.push(root)
+  walk(doc.catalog.lookup(name('Pages')), 0)
+  return { pages, nodes, regular }
+}
 
 /** Obdélník zadaný dvěma protilehlými rohy v libovolném pořadí. */
 const fromCorners = (ax: number, ay: number, bx: number, by: number): Rect =>

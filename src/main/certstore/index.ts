@@ -7,8 +7,11 @@ import { failWith, UserError } from '../errors.ts'
 import { toArrayBuffer } from '../pdf/cms.ts'
 import { powershell } from '../powershell.ts'
 
+/** `id` je otisk SHA-1 malými písmeny, `chain` jsou vydavatelé od nejbližšího ke kořenu, bez samotného certifikátu. */
 export interface StoredCert { id: string; cert: Uint8Array; chain: Uint8Array[] }
+/** Posuzuje se první certifikát, ostatní pomáhají najít cestu ke kořenu. `time` je čas ISO, bez něj platí současnost. */
 export interface TrustRequest { certs: Uint8Array[]; time?: string }
+/** Podpis zrušil sám uživatel: okno pak nehlásí nic a příkazová řádka skončí s kódem 2. Na skutečné chyby se proto nehodí. */
 export class SigningCancelled extends UserError {}
 export type CertStore = ReturnType<typeof createCertStore>
 
@@ -35,9 +38,9 @@ export function createCertStore(dir: string, caDir: string) {
   }
 
   function run(args: string[], input = '', timeout = 30_000): Promise<string> {
-    const [file, fileArgs] = process.platform === 'win32' ? powershell(join(dir, 'win', 'certstore.ps1'), ...args) : [join(dir, 'bin', 'certstore'), args]
+    const [file, fileArgs, options] = process.platform === 'win32' ? powershell(join(dir, 'win', 'certstore.ps1'), ...args) : [join(dir, 'bin', 'certstore'), args, {}]
     return new Promise((resolve, reject) => {
-      const child = spawn(file, fileArgs, { windowsHide: true, timeout })
+      const child = spawn(file, fileArgs, { ...options, timeout })
       let out = ''
       let err = ''
       child.stdout.setEncoding('utf8').on('data', (d) => { out += d })

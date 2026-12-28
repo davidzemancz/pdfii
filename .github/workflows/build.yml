@@ -51,12 +51,20 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = macOS ]; then cli=release/mac-arm64/PDF.app/Contents/Resources/bin/pdfii; else cli=release/win-unpacked/resources/bin/pdfii.cmd; fi
           "$cli" info test/fixtures/doctst.pdf | grep '"pages": 2'
+          # Git Bash na Windows používá skript bez přípony, ten snese i znak & v názvu souboru.
+          cp test/fixtures/doctst.pdf "$RUNNER_TEMP/R&D.pdf"
+          "${cli%.cmd}" info "$RUNNER_TEMP/R&D.pdf" | grep '"pages": 2'
       - name: Balíček aktualizace (macOS)
         if: runner.os == 'macOS'
         # Verze 0.1.0 v něm hledá aplikaci pod původním názvem pdfii.app.
         run: |
           mv release/mac-arm64/PDF.app release/mac-arm64/pdfii.app
-          ditto -c -k --keepParent release/mac-arm64/pdfii.app "release/PDF-$(node -p "require('./package.json').version")-arm64-update.zip"
+          zip="release/PDF-$(node -p "require('./package.json').version")-arm64-update.zip"
+          ditto -c -k --keepParent release/mac-arm64/pdfii.app "$zip"
+          # Totéž udělá aplikace, než se vymění; vadný balíček by zastavil aktualizace všem.
+          ditto -x -k "$zip" "$RUNNER_TEMP/update"
+          codesign --verify --deep --strict "$RUNNER_TEMP/update/pdfii.app"
+          "$RUNNER_TEMP/update/pdfii.app/Contents/Resources/bin/pdfii" info test/fixtures/doctst.pdf | grep '"pages": 2'
       - name: Tichá aktualizace z verze 0.1.0 (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -70,7 +78,7 @@ jobs:
           MSYS_NO_PATHCONV=1 "$RUNNER_TEMP"/old/*.exe /S
           ls -l "$dir/pdfii.exe" "$menu/pdfii.lnk"
           # Jako při ukončení aplikace: proces, na který skript čeká, hned po jeho spuštění skončí.
-          node -e "import('./src/main/update.ts').then((u) => u.installOnWindows('native', require('path').resolve(process.argv[1]), process.pid, true))" release/*.exe
+          node -e "import('./src/main/update.ts').then((u) => u.installOnWindows('native', require('path').resolve(process.argv[1]), require('path').resolve(process.argv[2]), process.pid, true))" release/*.exe "$dir/PDF.exe"
           running() { tasklist //FI "IMAGENAME eq PDF.exe" | grep PDF.exe; }
           for _ in $(seq 30); do running && break; sleep 2; done
           running # nová verze se po instalaci sama spustila

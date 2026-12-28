@@ -34,12 +34,21 @@
     },
     "files": [
       "dist/**",
+      "!dist/LICENSES.txt",
       "package.json"
     ],
     "extraResources": [
       {
         "from": "assets",
         "to": "assets"
+      },
+      {
+        "from": "dist/LICENSES.txt",
+        "to": "LICENSES.txt"
+      },
+      {
+        "from": "LICENSE",
+        "to": "LICENSE.txt"
       }
     ],
     "fileAssociations": [
@@ -81,6 +90,10 @@
         {
           "from": "bin/pdfii.cmd",
           "to": "bin/pdfii.cmd"
+        },
+        {
+          "from": "bin/pdfii",
+          "to": "bin/pdfii"
         }
       ]
     }

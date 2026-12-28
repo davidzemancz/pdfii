@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { access, constants, lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, constants, lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { describeError, UserError } from './errors.ts'
 
+/** Cesta bez odkazů. Soubor nemusí existovat, pak se cesta jen doplní na celou. */
 const real = (path: string) => realpath(path).catch(() => resolve(path))
 
 const comparable = (path: string) => path.normalize('NFC').toLowerCase()
@@ -19,27 +22,53 @@ export async function isSameFile(a: string, b: string): Promise<boolean> {
 export const exists = (path: string) => stat(path).then(() => true, () => false)
 export const isFolder = (path: string) => stat(path).then((s) => s.isDirectory(), () => false)
 
+/** Zapisovat se musí dát i do složky, vzniká v ní dočasný soubor. Na Windows se pozná jen atribut „jen pro čtení“, ne oprávnění. */
 export const isWritable = async (path: string) => {
   const target = await real(path)
   return Promise.all([access(target, constants.W_OK), access(dirname(target), constants.W_OK)]).then(() => true, () => false)
 }
 
+/** Dokument, ze kterého vychází to, co se ukládá: jeho cesta a obsah v okamžiku otevření. */
+interface Opened { path: string; bytes: Uint8Array }
+
+/** Na disku je pořád to, co se otevřelo. */
+export const isUnchanged = async ({ path, bytes }: Opened) => Buffer.compare(await readFile(path), bytes) === 0
+
+/** Odmítne přepsat dokument, který od otevření změnil někdo jiný. Jiných souborů v `target` si nevšímá. */
+export async function checkUnchanged(target: string, opened: Opened) {
+  if (await exists(target) && await isSameFile(target, opened.path) && !await isUnchanged({ ...opened, path: target })) {
+    throw new UserError('Dokument se od otevření změnil, proto nebyl přepsán. Otevřete ho znovu a podepište.')
+  }
+}
+
+/** Založí soubor s vlastnostmi původního: na macOS se značkami z Finderu, sdílením a datem vytvoření. */
+async function copyAttributes(original: string, copy: string) {
+  if (process.platform !== 'darwin') return
+  try {
+    await promisify(execFile)('/bin/cp', ['-p', original, copy]) // copyFile z Node.js je nepřenese
+    await chmod(copy, 0o600)
+  } catch (e) { // některé síťové disky to neumí; podpis je důležitější
+    console.error('Vlastnosti souboru:', e)
+    await rm(copy, { force: true })
+  }
+}
+
 /**
- * Zapíše soubor najednou: při chybě zůstane na disku původní obsah.
+ * Zapíše soubor najednou: obsah vznikne v dočasném souboru vedle a ten pak nahradí původní. Při chybě tak zůstane na disku
+ * původní obsah. Zachová přístupová práva, na Windows ale ne oprávnění nastavená jen tomuto souboru.
  * `opened` je dokument, ze kterého podpis vznikl; jeho mezitím změněnou verzi nepřepíše.
  * Bez `replace` nepřepíše ani žádný jiný soubor, i kdyby vznikl až na poslední chvíli.
  */
-export async function saveFile(path: string, bytes: Uint8Array, opened: { path: string; bytes: Uint8Array }, replace: boolean) {
+export async function saveFile(path: string, bytes: Uint8Array, opened: Opened, replace: boolean) {
   const target = await real(path)
   const existing = await stat(target).catch(() => undefined)
-  if (existing && await isSameFile(target, opened.path)
-    && Buffer.compare(await readFile(target), opened.bytes) !== 0) {
-    throw new UserError('Dokument se od otevření změnil, proto nebyl přepsán. Otevřete ho znovu a podepište.')
-  }
-  const temporary = join(dirname(target), `.${basename(target)}.${randomBytes(4).toString('hex')}.tmp`)
+  const temporary = join(dirname(target), `.pdfii-${randomBytes(8).toString('hex')}.tmp`) // delší název by se k dlouhému nevešel
   let reserved = false
   try {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: existing?.mode })
+    if (existing?.isFile()) await copyAttributes(target, temporary)
+    await writeFile(temporary, bytes, { flush: true }) // bez toho by po výpadku proudu mohl zůstat prázdný
+    if (existing) await chmod(temporary, existing.mode & 0o777)
+    await checkUnchanged(target, opened) // až teď, zápis velkého souboru chvíli trvá
     if (!replace) {
       await writeFile(target, '', { flag: 'wx' }) // zabere název, přejmenování by cizí soubor přepsalo
       reserved = true
@@ -48,6 +77,7 @@ export async function saveFile(path: string, bytes: Uint8Array, opened: { path: 
   } catch (e) {
     await rm(temporary, { force: true })
     if (reserved) await rm(target, { force: true })
+    if (e instanceof UserError) throw e
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new UserError(`Soubor ${basename(target)} už existuje, proto nebyl přepsán. Zvolte jiný název.`)
     throw new UserError(`${describeError(e, 'Dokument se nepodařilo uložit.')} Zkuste ho uložit jako kopii do jiné složky.`)
   }

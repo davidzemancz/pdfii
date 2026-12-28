@@ -10,6 +10,13 @@
 !macroend
 
 !macro customUnInstall
+  ; Odinstalace smaže typ souboru PDF, ale přípona .pdf by na něj dál odkazovala. Aktualizace si odkaz hned zase zapíše.
+  Push $0
+  ReadRegStr $0 SHELL_CONTEXT "Software\Classes\.pdf" ""
+  ${if} $0 == "PDF"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.pdf" ""
+  ${endIf}
+  Pop $0
   DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "PDF"
   DeleteRegKey SHELL_CONTEXT "Software\pdfii"
 !macroend

@@ -1,20 +1,21 @@
 # PDF
 
-Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server. K internetu se připojuje jen kvůli aktualizacím.
+Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certifikátem ze systému a ukáže, kdo a kdy dokument podepsal. Dokumenty nikam neposílá, nepotřebuje účet ani server. K internetu se připojuje jen kvůli aktualizacím, výjimku na Windows popisují [Omezení](#omezení).
 
 ## Co umí
 
 - Zobrazí PDF a všechny elektronické podpisy v něm, i z jiných programů.
 - Otevře víc dokumentů najednou v kartách. Mezi kartami přepínáte myší nebo klávesami Ctrl+Tab, zobrazený dokument zavře Ctrl+W (⌘W). Dokument otevřený ze systému přibude jako další karta.
 - Tažením změníte pořadí karet, přesunete kartu do jiného okna nebo ji vytažením z pruhu karet otevřete v novém. Když okno přijde o poslední kartu a není jediné, zavře se.
-- U každého podpisu zvlášť ukáže, zda je neporušený, zda po něm do souboru něco přibylo, zda je vydavatel certifikátu důvěryhodný a odkud pochází čas.
+- U každého podpisu zvlášť ukáže, zda je neporušený, zda je vydavatel certifikátu důvěryhodný a odkud pochází čas, pokud je uvedený.
+- Pozná, co se s dokumentem stalo po podpisu: jestli přibyly jen další podpisy, nebo se změnil obsah. Změněný obsah se zobrazí a podpis starší verze přitom zůstane neporušený, proto na něj aplikace výrazně upozorní.
 - Zobrazí přesně tu verzi dokumentu, kterou daný člověk podepsal.
-- Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu nakreslíte myší, můžete ho přesunout, změnit jeho velikost a přidat logo.
-- V textu dokumentu vyhledává (Ctrl+F, ⌘F), na velikosti písmen ani diakritice nezáleží. Text jde označit a zkopírovat.
-- Vlevo ukáže náhledy stran, nahoře číslo zobrazené strany a jejich počet.
+- Podepíše dokument viditelně i neviditelně ve formátu PAdES B-B. Dřívější podpisy zůstanou platné. Místo podpisu určíte kliknutím, tažením, nebo tlačítkem bez myši, můžete ho přesunout, změnit jeho velikost a přidat logo. Podepsat jde jen dokument, který se celý zobrazil.
+- V textu dokumentu vyhledává (Ctrl+F, ⌘F), na velikosti písmen, diakritice ani rozdělení slova na konci řádku nezáleží. Text jde označit a zkopírovat.
+- U dokumentu s víc stranami ukáže vlevo jejich náhledy (v úzkém okně se skryjí), nahoře číslo zobrazené strany a jejich počet.
 - Kliknutím na název dokumentu v záhlaví soubor přejmenujete.
 - Pod podpisy ukáže vlastnosti dokumentu: název, autora, data vytvoření a úpravy a další.
-- Podepsaný dokument uloží do původního souboru, na přání jako kopii.
+- Podepsaný dokument uloží do původního souboru, na přání jako kopii. Když do souboru nebo složky nejde zapisovat, třeba u přílohy z pošty, zeptá se kam.
 - Na úvodní stránce nabídne poslední složky. Kliknutím na složku z ní vyberete dokument, špendlíkem ji připnete mezi oblíbené. Oblíbenou složku můžete také přidat sami.
 - Má světlý a tmavý vzhled. Řídí se systémem, nebo ho zvolíte v nabídce **Zobrazení > Vzhled**.
 - Předá dokument do WhatsAppu nebo do nové zprávy v Outlooku. Příjemce vybíráte a zprávu odesíláte vy.
@@ -26,7 +27,7 @@ Malá desktopová aplikace pro macOS a Windows: otevře PDF, podepíše ho certi
 
 Aplikace používá certifikáty se soukromým klíčem ze systémového úložiště. Klíč ze systému nikdy nečte, o podpis jen požádá. Naposledy vybraný certifikát si pamatuje a příště ho sama předvybere, pokud ještě platí.
 
-- **macOS:** soubor `.p12` nebo `.pfx` otevřete a naimportujte do Klíčenky. Při prvním podpisu se systém dvakrát zeptá na heslo ke Klíčence: jednou kvůli klíči, podruhé kvůli programu, který o podpis žádá. Když v obou oknech zvolíte **Vždy povolit**, příště už se ptát nebude a podepsat půjde bez hesla. Volba **Povolit** platí jen pro jeden podpis. Po aktualizaci aplikace se systém může zeptat znovu.
+- **macOS:** soubor `.p12` nebo `.pfx` otevřete a naimportujte do Klíčenky. Při prvním podpisu se systém dvakrát zeptá na heslo ke Klíčence: jednou kvůli klíči, podruhé kvůli programu, který o podpis žádá. Když v obou oknech zvolíte **Vždy povolit**, příště už se ptát nebude a podepsat půjde bez hesla. Volba **Povolit** platí jen pro jeden podpis. S volbou **Vždy povolit** může přes pomocný program aplikace bez ptaní podepisovat i jiný program ve vašem počítači. Po aktualizaci aplikace se systém může zeptat znovu.
 - **Windows:** soubor `.pfx` otevřete a naimportujte pro aktuálního uživatele do úložiště Osobní.
 
 Tokeny a čipové karty by měly fungovat, pokud se jejich certifikát v systémovém úložišti objeví. Vyzkoušené to není.
@@ -38,7 +39,7 @@ Aplikace důvěřuje stejným vydavatelům jako systém a navíc autoritám Post
 Součástí aplikace je příkaz `pdfii`, který vypíše certifikáty, ukáže podpisy v dokumentu a dokument podepíše. Najdete ho tady:
 
 - **macOS:** `/Applications/PDF.app/Contents/Resources/bin/pdfii`
-- **Windows:** `%LOCALAPPDATA%\Programs\pdfii\resources\bin\pdfii.cmd`
+- **Windows:** `%LOCALAPPDATA%\Programs\pdfii\resources\bin\pdfii.cmd`, v Git Bash stejný soubor bez přípony `.cmd`
 
 ```sh
 pdfii certs
@@ -48,13 +49,17 @@ pdfii sign smlouva.pdf --at "2,340,700"   # viditelný podpis na straně 2
 
 Všechny volby popisuje `pdfii --help`. Podepsaný dokument se uloží jako kopie vedle původního, pokud neurčíte jinak.
 
-Aby příkaz používal Claude Code, přidejte do souboru `~/.claude/CLAUDE.md` tento řádek (na Windows s cestou uvedenou výše):
+Na Windows příkazovému řádku a PowerShellu nedávejte soubory, které mají v názvu znak `&` a žádnou mezeru: `pdfii.cmd` by zbytek názvu spustil jako příkaz. V Git Bash to nevadí.
+
+Aby příkaz používal Claude Code, přidejte do souboru `~/.claude/CLAUDE.md` tento řádek. Na Windows uveďte celou cestu s běžnými lomítky a bez přípony, třeba `C:/Users/jmeno/AppData/Local/Programs/pdfii/resources/bin/pdfii`:
 
 ```
 PDF podepisuj příkazem /Applications/PDF.app/Contents/Resources/bin/pdfii, nejdřív si přečti jeho --help.
 ```
 
-Potom stačí napsat třeba „podepiš smlouva.pdf vpravo dole na poslední straně“. Před každým podpisem se na obrazovce objeví okno s názvem dokumentu a certifikátem a podepíše se, až když ho potvrdíte. Vypnout to nejde, jinak by Claude s klíčem povoleným v Klíčence natrvalo mohl podepisovat bez vašeho vědomí.
+Potom stačí napsat třeba „podepiš smlouva.pdf vpravo dole na poslední straně“. Před každým podpisem se na obrazovce objeví okno s názvem dokumentu a certifikátem a podepíše se, až když ho potvrdíte. Příkaz `pdfii` tenhle dotaz vypnout neumí.
+
+Okno chrání před podpisem omylem, ne před programem, který ho chce obejít: ten může pomocný program aplikace zavolat přímo. Když podepisování svěřujete Claudovi, volte proto v Klíčence **Povolit**, ne **Vždy povolit**. Každý podpis pak potvrdíte i heslem.
 
 Příkaz sám nic neodesílá. Claude ale vidí, co příkaz vypíše, a obsah dokumentů, které si přečte.
 
@@ -62,10 +67,15 @@ Příkaz sám nic neodesílá. Claude ale vidí, co příkaz vypíše, a obsah d
 
 - Podpis neobsahuje časové razítko, čas je z hodin počítače. Po vypršení certifikátu se proto hůř prokazuje, kdy podpis vznikl.
 - Nekontroluje se, zda byl certifikát odvolán.
+- Podpisy se zastaralými algoritmy (SHA-1, krátký klíč RSA) a s certifikátem určeným k něčemu jinému se ověří, aplikace na to jen upozorní.
+- Dokument s nezvyklou nebo poškozenou vnitřní strukturou může aplikace odmítnout podepsat a podpis v něm označit za neověřitelný. Nejde u něj totiž zaručit, že podepíšete to, co vidíte.
+- Za změnu obsahu se po podpisu považuje i vyplnění formuláře nebo přidaná poznámka.
 - Windows si při posuzování důvěry může od vydavatele stáhnout chybějící certifikát. Adresu určuje certifikát v dokumentu. Na macOS je stahování vypnuté.
 - PDF chráněná heslem nejdou podepsat.
 
 ## Instalace
+
+Potřebujete Mac s procesorem Apple a macOS 13.3 nebo novějším, případně 64bitové Windows (x64).
 
 Instalátory nejsou podepsané vývojářským certifikátem, systém proto při prvním spuštění zobrazí varování.
 
@@ -74,9 +84,11 @@ Instalátory nejsou podepsané vývojářským certifikátem, systém proto při
 
 ## Aktualizace
 
-Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Průběh stahování ukazuje dole na úvodní stránce. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**.
+Aplikace při spuštění zjistí na GitHubu, jestli je k dispozici nová verze, stáhne ji na pozadí a oznámí, že je připravená. Průběh stahování ukazuje dole na úvodní stránce. Nainstaluje se po ukončení aplikace, tlačítkem **Restartovat** hned. Vypnout to jde v nabídce **Aktualizovat automaticky**, tím se zahodí i verze, která už na instalaci čeká.
 
-Na macOS musí být aplikace ve složce Aplikace. Když se nemůže vyměnit sama, nabídne ruční stažení.
+Na Windows instalace po ukončení běží na pozadí a trvá i několik desítek sekund. Do té doby aplikaci znovu neotevírejte a počítač nevypínejte.
+
+Na macOS musí být aplikace ve složce Aplikace. Když se aplikace nemůže vyměnit sama nebo se instalace nepovede, nabídne příště ruční stažení.
 
 Verze 0.1.0 se jmenovala pdfii. Aktualizuje se stejným způsobem a nastavení zůstane zachované. Na macOS se soubor aplikace přejmenuje na PDF až při prvním ukončení nové verze.
 
@@ -92,7 +104,9 @@ npm run typecheck
 npm run dist       # instalátor do složky release/
 ```
 
-Sestavuje se pro architekturu počítače, na kterém příkaz běží.
+Sestavuje se pro architekturu počítače, na kterém příkaz běží. Verze pro Mac s procesorem Intel, kterou si sestavíte sami, se neaktualizuje.
+
+`npm start` používá stejnou složku s nastavením jako nainstalovaná aplikace.
 
 ### Vydání nové verze
 
@@ -101,10 +115,12 @@ npm version minor   # zvýší verzi, vytvoří commit a tag
 git push --follow-tags
 ```
 
-GitHub Actions z tagu sestaví instalátory a vydá je v Releases. Samotný push do `main` nic nevydává.
+GitHub Actions z tagu sestaví instalátory a vydá je v Releases. Samotný push do `main` nic nevydává, jen vše sestaví a otestuje. Když vydání skončí chybou, stačí na GitHubu znovu spustit neúspěšnou úlohu, tag zůstává.
 
-Seznam souborů k aktualizaci podepisuje klíč Ed25519 uložený v tajné proměnné `PDFII_UPDATE_KEY`; veřejná část je v `src/main/update.ts`. Kdo má soukromý klíč a přístup k Releases, může uživatelům poslat vlastní program. Bez klíče už nainstalované aplikace žádnou další aktualizaci nepřijmou, proto ho zálohujte.
+Seznam souborů k aktualizaci podepisuje klíč Ed25519 uložený v tajné proměnné `PDFII_UPDATE_KEY`; veřejná část je v `src/main/update.ts`. Vznikl příkazem `openssl genpkey -algorithm ed25519`. Bez něj už nainstalované aplikace žádnou další aktualizaci nepřijmou, proto ho zálohujte. Vyměnit ho za jiný zatím nejde.
+
+K vydání aktualizace stačí právo zapisovat do repozitáře: tag vytvoří kdokoli, kdo ho má, a klíč doplní GitHub Actions. Klíč je proto vhodné přesunout do prostředí (environment) `release`, které schvaluje vlastník.
 
 ## Licence
 
-MIT. Písmo Noto Sans je pod licencí SIL OFL 1.1 (`assets/OFL.txt`). Na logo M-line (`assets/mline-logo.png`) se licence MIT nevztahuje.
+MIT. Písmo Noto Sans je pod licencí SIL OFL 1.1 (`assets/OFL.txt`). Na logo M-line (`assets/mline-logo.png`) se licence MIT nevztahuje. Licence použitých knihoven jsou v aplikaci v souboru `LICENSES.txt`.

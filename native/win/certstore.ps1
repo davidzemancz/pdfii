@@ -3,6 +3,7 @@
 #   sign <sha1>      stdin: data v base64 -> podpis v base64
 #   trust            stdin: JSON { roots, requests: [{ certs, time }] } -> JSON [true | false | null]
 #                    `roots` platí jako důvěryhodné vedle kořenů systému
+# Návratový kód: 0 hotovo, 2 zrušil uživatel, jiný je chyba s textem na chybovém výstupu.
 # Soubor musí zůstat v UTF-8 s BOM, jinak Windows PowerShell 5.1 poškodí diakritiku.
 param([Parameter(Mandatory)][string]$Command, [string]$Id)
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,14 @@ try {
             $store.Open('ReadOnly')
             $cert = $store.Certificates | Where-Object { $_.Thumbprint -eq $Id } | Select-Object -First 1
             if (-not $cert) { throw 'Certifikát v úložišti není.' }
+            # Skript běží se skrytým oknem a systém by stejně skryl i první okno, které otevře, třeba dotaz na PIN.
+            # Místo něj se otevře tohle prázdné, stejně jako v confirm.ps1. Když to nejde, podepisuje se dál bez něj.
+            try {
+                Add-Type -AssemblyName System.Windows.Forms
+                $owner = New-Object System.Windows.Forms.Form -Property @{ ShowInTaskbar = $false; Opacity = 0; FormBorderStyle = 'None'; StartPosition = 'CenterScreen'; Width = 1; Height = 1 }
+                $owner.Show()
+                $owner.Activate()
+            } catch { }
             $sha256 = [System.Security.Cryptography.HashAlgorithmName]::SHA256
             $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
             if ($rsa) {

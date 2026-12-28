@@ -5,7 +5,7 @@ import { UserError } from '../errors.ts'
 import { IncrementalUpdate, latin1 } from './incremental.ts'
 import { readName } from './names.ts'
 import { checkAllowed, listFields, readAllowed } from './fields.ts'
-import { rotationOf } from './pages.ts'
+import { pageTree, rotationOf } from './pages.ts'
 
 /** Umístění viditelného podpisu v souřadnicích PDF. */
 export interface Placement { page: number; rect: [number, number, number, number] }
@@ -49,6 +49,11 @@ export async function signPdf(original: Uint8Array, options: SignOptions): Promi
   const subject = readName(parseCert(cert).subject)
   const page = doc.getPages()[place?.page ?? 0]
   if (!page) throw new UserError('Strana, na které má být podpis, v dokumentu není.')
+  if (place) {
+    const { pages, regular } = pageTree(doc)
+    // Jinak by se podpis mohl objevit na jiné straně, než kam ho uživatel umístil.
+    if (!regular || pages[place.page] !== page.node) throw new UserError('Dokument má poškozený seznam stran, viditelný podpis do něj nejde spolehlivě umístit. Přidat můžete neviditelný.')
+  }
 
   let ap: PDFRef | undefined
   if (place) {

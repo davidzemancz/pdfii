@@ -1,6 +1,9 @@
 import * as pdfjs from 'pdfjs-dist'
 import { MIN_STAMP, STAMP, type Api, type CertInfo, type LogoChoice, type LogoInfo, type OpenedPdf, type Signature, type SignForm, type TabView } from '../shared.ts'
+import { formatDate, formatTime, infoRows } from './format.ts'
+import { adjust, canvasRatio, clamp, toBox, toPlacement, type Box } from './placement.ts'
 import { findMatches, readText, type Match, type PageText } from './search.ts'
+import { signatureChecks, signatureTitle } from './signature-status.ts'
 
 declare const pdfii: Api
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -10,8 +13,11 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.mjs', location.href).h
 const THUMB = { width: 110, height: 160 }
 
 const viewer = $('viewer')
-/** `spans` jsou úseky textu ve vrstvě `text`, ve stejném pořadí jako v pdf.js. `content` je text strany připravený pro hledání. */
-interface View { el: HTMLElement; page: pdfjs.PDFPageProxy; viewport: pdfjs.PageViewport; rendering?: pdfjs.RenderTask; text?: HTMLElement; spans?: HTMLElement[]; content?: PageText }
+/**
+ * Strana dokumentu; vadná nemá `page`. `spans` jsou úseky textu ve vrstvě `text`, ve stejném pořadí jako v pdf.js.
+ * `content` je text strany připravený pro hledání.
+ */
+interface View { el: HTMLElement; page?: pdfjs.PDFPageProxy; viewport: pdfjs.PageViewport; rendering?: pdfjs.RenderTask; text?: HTMLElement; spans?: HTMLElement[]; content?: PageText }
 
 /** Otevřený dokument a všechno, co si jeho karta pamatuje, když je zobrazená jiná. */
 interface Tab {
@@ -19,6 +25,8 @@ interface Tab {
   pdf: OpenedPdf
   /** Obsah se načte, až se karta zobrazí. */
   stale: boolean
+  /** Podepsat jde jen dokument, který uživatel celý vidí: `partial` má vadnou stranu, `failed` se nezobrazil vůbec. */
+  state: 'loading' | 'shown' | 'partial' | 'failed'
   box: HTMLElement
   label: HTMLButtonElement
   close: HTMLButtonElement
@@ -58,8 +66,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className 
   return e
 }
 
-const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
-
 let toast: ReturnType<typeof setInterval> | undefined
 
 /** Chyba zůstane, dokud ji uživatel nezavře. Oznámení zmizí samo, ale ne když je zrovna v jiné aplikaci. */
@@ -72,11 +78,6 @@ function notify(text: string, info = false) {
 }
 $('message').querySelector('button')!.onclick = () => notify('')
 
-const formatTime = (iso: string) => new Date(iso).toLocaleString('cs-CZ', { dateStyle: 'long', timeStyle: 'medium' })
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString('cs-CZ')
-const formatSize = (bytes: number) => (bytes < 1e6
-  ? `${Math.ceil(bytes / 1e3).toLocaleString('cs-CZ')} kB`
-  : `${(bytes / 1e6).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })} MB`)
 const mac = navigator.platform.startsWith('Mac')
 
 // --- Zobrazení ---------------------------------------------------------------
@@ -104,10 +105,15 @@ function hidePages(t: Tab) {
   ;[...t.views, ...t.thumbs].forEach(release)
 }
 
+/** Strana A4 místo vadné, aby ostatní zůstaly na svých místech. */
+const viewportOf = (page: pdfjs.PDFPageProxy | undefined, scale: number) =>
+  page?.getViewport({ scale }) ?? { width: 595 * scale, height: 842 * scale, scale, userUnit: 1 } as pdfjs.PageViewport
+
 /** Načte dokument do karty a vrátí ho. Když se karta mezitím zavřela nebo načítá něco jiného, nevrátí nic. */
 async function render(t: Tab, bytes: Uint8Array): Promise<pdfjs.PDFDocumentProxy | undefined> {
   const cleared = clearPages(t)
   const { run } = t
+  t.state = 'loading'
   await cleared
   if (run !== t.run) return undefined
   const base = new URL('.', location.href).href
@@ -117,20 +123,29 @@ async function render(t: Tab, bytes: Uint8Array): Promise<pdfjs.PDFDocumentProxy
   })
   t.task = loading
   let pdf: pdfjs.PDFDocumentProxy
-  let pages: pdfjs.PDFPageProxy[]
+  let pages: (pdfjs.PDFPageProxy | undefined)[]
   try {
     pdf = await loading.promise
-    pages = await Promise.all(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
+    const results = await Promise.allSettled(Array.from({ length: pdf.numPages }, (_, i) => pdf.getPage(i + 1)))
+    pages = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined))
+    if (!pages.some(Boolean)) throw new Error('Žádnou stranu nejde načíst.')
   } catch (e) {
     if (run !== t.run) return undefined
+    t.state = 'failed'
     if (t === tab) $('page-count').hidden = true
     throw e
   }
   if (run !== t.run) return undefined
   createThumbs(t, pages)
-  t.views = pages.map((page) => ({ page, el: el('div', '', 'page'), viewport: page.getViewport({ scale: t.scale || 1 }) }))
+  t.views = pages.map((page, i) => {
+    const box = el('div', page ? '' : 'Tuto stranu se nepodařilo načíst.', page ? 'page' : 'page missing')
+    box.setAttribute('role', 'group')
+    box.setAttribute('aria-label', `Strana ${i + 1}`)
+    return { page, el: box, viewport: viewportOf(page, t.scale || 1) }
+  })
   t.pages.append(...t.views.map((v) => v.el))
-  if (t === tab) showPages(t)
+  t.state = pages.every(Boolean) ? 'shown' : 'partial'
+  if (t === tab) { showPages(t); updateForm() }
   return pdf
 }
 
@@ -156,20 +171,32 @@ function setSize({ el, viewport }: View) {
 }
 
 /** Náhledy vlevo. U jediné strany by jen zabíraly místo. */
-function createThumbs(t: Tab, pages: pdfjs.PDFPageProxy[]) {
+function createThumbs(t: Tab, pages: (pdfjs.PDFPageProxy | undefined)[]) {
   if (pages.length < 2) return
   t.thumbs = pages.map((page, i) => {
-    const { width, height } = page.getViewport({ scale: 1 })
-    const viewport = page.getViewport({ scale: Math.min(THUMB.width / width, THUMB.height / height) })
+    const { width, height } = viewportOf(page, 1)
+    const viewport = viewportOf(page, Math.min(THUMB.width / width, THUMB.height / height))
     const view: View = { page, viewport, el: el('div', '', 'page') }
     setSize(view)
     const button = el('button')
     button.setAttribute('aria-label', `Strana ${i + 1}`)
+    button.tabIndex = i ? -1 : 0 // klávesou Tab se jde jen na jeden náhled, mezi ostatními šipkami
     button.append(view.el, String(i + 1))
     button.onclick = () => t.views[i]?.el.scrollIntoView({ block: 'start' })
     t.thumbsEl.append(button)
     return view
   })
+}
+
+/** Šipky mezi náhledy přecházejí a rovnou stranu ukážou. */
+function moveThumb(t: Tab, e: KeyboardEvent) {
+  const buttons = [...t.thumbsEl.children] as HTMLElement[]
+  const at = buttons.indexOf(document.activeElement as HTMLElement)
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: buttons.length - 1 }[e.key]
+  if (at < 0 || next === undefined || !buttons[next]) return
+  e.preventDefault()
+  buttons[next].focus()
+  buttons[next].click()
 }
 
 /** Pořadí strany v dané výšce okna, pod koncem dokumentu poslední. */
@@ -185,26 +212,30 @@ function showPage() {
   if (page === tab.shownPage) return
   tab.shownPage = page
   $('page-count').textContent = `Strana ${page + 1} z ${tab.views.length}`
-  tab.thumbsEl.querySelector('[aria-current]')?.removeAttribute('aria-current')
+  const previous = tab.thumbsEl.querySelector<HTMLElement>('[aria-current]') ?? tab.thumbsEl.querySelector('button')
+  previous?.removeAttribute('aria-current')
+  if (previous) previous.tabIndex = -1
   const button = tab.thumbs[page]?.el.parentElement
   button?.setAttribute('aria-current', 'page')
+  if (button) button.tabIndex = 0
   button?.scrollIntoView({ block: 'nearest' })
 }
 viewer.addEventListener('scroll', showPage)
 
 const fitScale = (views: View[]) =>
-  (viewer.clientWidth - 40) / Math.max(...views.map((v) => v.page.getViewport({ scale: 1 }).width))
+  (viewer.clientWidth - 40) / Math.max(...views.map((v) => viewportOf(v.page, 1).width))
 
 /** Nastaví velikost stránek, hotová plátna se zatím jen roztáhnou. */
 function resizePages({ views, scale }: Tab) {
   for (const v of views) {
-    v.viewport = v.page.getViewport({ scale })
+    v.viewport = viewportOf(v.page, scale)
     setSize(v)
     v.el.style.setProperty('--total-scale-factor', String(scale * v.viewport.userUnit)) // velikost textové vrstvy
   }
   showStamp()
 }
 
+/** Ukončí zvětšování: vrátí textovou vrstvu a nechá viditelné strany nakreslit ostře. Volá se i po načtení stran. */
 function layout() {
   if (!tab) return
   tab.pages.classList.remove('zooming')
@@ -232,9 +263,10 @@ function watch(list: View[], root: HTMLElement, drawn?: (view: View) => void): I
 }
 
 async function draw(view: View, drawn?: (view: View) => void) {
+  if (!view.page) return
   view.rendering?.cancel()
   const canvas = document.createElement('canvas')
-  const viewport = view.viewport.clone({ scale: view.viewport.scale * devicePixelRatio })
+  const viewport = view.viewport.clone({ scale: view.viewport.scale * canvasRatio(view.viewport, devicePixelRatio) })
   canvas.width = Math.floor(viewport.width)
   canvas.height = Math.floor(viewport.height)
   const rendering = view.page.render({ canvas, viewport })
@@ -250,7 +282,7 @@ async function draw(view: View, drawn?: (view: View) => void) {
 
 /** Přes stranu položí průhledný text, aby šel označit a zvýraznit. Při změně měřítka se přizpůsobí sám. */
 async function showText(view: View) {
-  if (view.text) return
+  if (view.text || !view.page) return
   const container = view.text = el('div', '', 'textLayer')
   view.el.querySelector('canvas')!.after(container)
   const layer = new pdfjs.TextLayer({ textContentSource: await view.page.getTextContent(), container, viewport: view.viewport })
@@ -260,7 +292,7 @@ async function showText(view: View) {
   highlight()
 }
 
-/** Stránka mimo dohled: plátno A4 má na jemném displeji kolem 20 MB. */
+/** Stránka mimo dohled: plátno A4 má na jemném displeji kolem 20 MB, při velkém zvětšení i přes 100 MB. */
 function release(view: View) {
   view.rendering?.cancel()
   view.rendering = undefined
@@ -271,7 +303,7 @@ function release(view: View) {
     view.text.remove()
     view.text = view.spans = undefined
   }
-  view.page.cleanup()
+  view.page?.cleanup()
 }
 
 let redraw: ReturnType<typeof setTimeout> | undefined
@@ -306,7 +338,7 @@ viewer.addEventListener('wheel', (e) => {
 // --- Karty -------------------------------------------------------------------
 
 /** Stav karty s dokumentem, který ještě nebyl vidět. */
-const unread = (pdf: OpenedPdf) => ({ pdf, stale: true, scale: 0, scroll: { left: 0, top: 0 } })
+const unread = (pdf: OpenedPdf) => ({ pdf, stale: true, state: 'loading' as const, scale: 0, scroll: { left: 0, top: 0 } })
 
 function createTab(id: number, pdf: OpenedPdf, index = tabs.length): Tab {
   const [label, close] = [el('button', '', 'tab-name'), el('button', '×', 'tab-close')]
@@ -314,6 +346,7 @@ function createTab(id: number, pdf: OpenedPdf, index = tabs.length): Tab {
   pages.id = 'pages' // v okně jsou vždy jen stránky zobrazené karty
   thumbsEl.id = 'thumbs'
   thumbsEl.setAttribute('aria-label', 'Strany')
+  thumbsEl.onkeydown = (e) => moveThumb(t, e)
   const box = el('div', '', 'tab')
   const t: Tab = { ...unread(pdf), id, box, label, close, pages, thumbsEl, run: 0, views: [], thumbs: [], shownPage: -1 }
   box.append(label, close)
@@ -402,12 +435,17 @@ async function load(t: Tab) {
   const { pdf } = t
   t.stale = false
   t.thumbsEl.hidden = true
-  const loaded = await render(t, pdf.bytes).catch((e) => {
+  const rendering = render(t, pdf.bytes)
+  const { run } = t
+  updateControls() // dokud se nenačte, podepsat nejde
+  const loaded = await rendering.catch((e) => {
     const failure = el('p', e?.name === 'PasswordException' ? 'Dokument je chráněný heslem a nelze ho zobrazit.' : 'Dokument se nepodařilo zobrazit.')
     failure.id = 'failure'
     t.pages.append(failure)
+    updateForm()
     return undefined
   })
+  if (run !== t.run) return // mezitím se zobrazila jiná verze, bez té by zbyla z vlastností jen velikost
   const info = await readInfo(pdf, loaded)
   if (t.pdf !== pdf) return // mezitím se podepsal nebo se načetla jeho nová verze
   t.info = info
@@ -481,6 +519,7 @@ pdfii.onRelease((id) => {
   if (t) removeTab(t)
 })
 
+/** Vrátí kartě z jiného okna její zobrazení. Měřítko a posun hned, než se zobrazí; rozepsaný podpis až po načtení certifikátů. */
 async function restoreView(t: Tab, { scale, scroll, form }: TabView) {
   t.scale = scale
   if (scroll) t.scroll = scroll
@@ -555,8 +594,10 @@ function updateControls() {
   $('empty').hidden = !!tab
   $('revision').hidden = !tab?.revision
   $('revision').querySelector('span')!.textContent = tab?.revision ?? ''
-  const canSign = !!tab && tab.pdf.allowed !== 'none' && !tab.form && !busy && !tab.revision
+  const canSign = !!tab && tab.pdf.allowed !== 'none' && !tab.pdf.problem && tab.state === 'shown' && !tab.form && !busy && !tab.revision && !preparing
   $<HTMLButtonElement>('sign').disabled = !canSign
+  $('sign').title = tab?.state === 'partial' ? 'Podepsat jde jen dokument, který se celý zobrazil.' : ''
+  $('sign').lastChild!.textContent = preparing ? 'Načítám certifikáty' : 'Podepsat'
   $<HTMLButtonElement>('share').disabled = !tab || busy
   $<HTMLButtonElement>('find').disabled = !tab
   const state = { document: tab?.id, several: tabs.length > 1, canSign, busy }
@@ -566,7 +607,7 @@ function updateControls() {
   fileName.disabled = busy
   $<HTMLButtonElement>('restart').disabled = tabs.some((t) => t.busy)
   $<HTMLButtonElement>('cancel').disabled = busy
-  $<HTMLButtonElement>('confirm').disabled = tabs.some((t) => t.busy) || !selectedCert()?.usable || (visible() && !tab?.form?.placed)
+  $<HTMLButtonElement>('confirm').disabled = tabs.some((t) => t.busy) || !selectedCert()?.usable || tab?.state !== 'shown' || (visible() && !tab?.form?.placed)
 }
 
 async function openDialog(folder?: string) {
@@ -628,6 +669,8 @@ let searchRun = 0
 function resetHits() {
   searchRun++
   hits = []
+  $('found').textContent = ''
+  $<HTMLButtonElement>('previous').disabled = $<HTMLButtonElement>('next').disabled = true
   highlight()
 }
 
@@ -641,7 +684,7 @@ async function search(jump = true) {
   if (wanted) $('found').textContent = 'Hledám'
   for (const [page, view] of wanted ? views.entries() : []) {
     if (!view.content) {
-      const content = await view.page.getTextContent().catch(() => undefined) // vadná strana nezastaví hledání v ostatních
+      const content = await view.page?.getTextContent().catch(() => undefined) // vadná strana nezastaví hledání v ostatních
       view.content = readText((content?.items ?? []).filter((item) => 'str' in item))
       if (run !== searchRun) return // mezitím začalo jiné hledání nebo dokument zmizel
     }
@@ -650,7 +693,7 @@ async function search(jump = true) {
   }
   hits = found
   active = Math.max(0, hits.findIndex((hit) => hit.page >= shownPage))
-  $('found').textContent = !wanted ? '' : hasText ? 'Nenalezeno' : 'V dokumentu není text, zřejmě je naskenovaný'
+  $('found').textContent = !wanted || !views.length ? '' : hasText ? 'Nenalezeno' : 'V dokumentu není text, zřejmě je naskenovaný'
   $<HTMLButtonElement>('previous').disabled = $<HTMLButtonElement>('next').disabled = !hits.length
   showHit(jump)
 }
@@ -664,7 +707,7 @@ function showHit(jump = true) {
   highlight()
 }
 
-/** Zvýrazní výskyty na stranách, které už mají text. */
+/** Zvýrazní výskyty na stranách, které už mají text. Na ten právě hledaný se i posune, jakmile je kam (`jumping`). */
 function highlight() {
   const [others, current] = [new Highlight(), new Highlight()]
   hits.forEach(({ page, start, end }, i) => {
@@ -757,29 +800,15 @@ function listSignatures() {
 
 function signatureCard(s: Signature): HTMLElement {
   const card = el('article', '', 'sig')
-  card.append(el('h3', s.kind === 'timestamp' ? `Časové razítko: ${s.signer?.name ?? 'neznámé'}` : s.signer?.name ?? 'Neznámý podepisující'))
+  const { title, claim } = signatureTitle(s)
+  card.append(el('h3', title))
+  if (claim) card.append(el('div', claim, 'muted'))
   if (s.signer?.organization && s.signer.organization !== s.signer.name) card.append(el('div', s.signer.organization))
-  if (s.time) card.append(el('div', formatTime(s.time)))
+  if (s.time) card.append(s.issuer ? el('div', formatTime(s.time)) : el('div', `Uvedený čas: ${formatTime(s.time)}`, 'muted'))
   if (s.issuer) card.append(el('div', `Vydavatel certifikátu: ${s.issuer.name}`, 'muted'))
 
   const checks = el('ul')
-  const add = (level: 'ok' | 'warn' | 'bad', text: string) => checks.append(el('li', text, level))
-  if (s.integrity === 'broken') add('bad', `Podpis je porušený. ${s.problem ?? ''}`)
-  else if (s.integrity === 'unsupported') add('warn', `Podpis nelze ověřit. ${s.problem ?? ''}`)
-  else {
-    add('ok', 'Podpis je neporušený, podepsaný obsah se nezměnil')
-    if (s.coversWholeFile) add('ok', 'Pokrývá celý dokument')
-    else add('warn', 'Po podpisu bylo do dokumentu něco přidáno, třeba další podpis')
-    if (s.trusted) add('ok', 'Vydavatel certifikátu je důvěryhodný')
-    else add('warn', s.trusted === false ? 'Vydavatel certifikátu není důvěryhodný, totožnost není ověřená' : 'Důvěryhodnost vydavatele certifikátu se nepodařilo zjistit')
-    if (s.certValidAtTime === false) add('bad', 'Certifikát v době podpisu neplatil')
-    if (s.timeSource === 'timestamp') {
-      if (s.timestampTrusted) add('ok', 'Čas potvrzuje časové razítko')
-      else add('warn', 'Čas je z časového razítka, ale jeho vydavatel není důvěryhodný')
-    }
-    else if (s.time) add('warn', 'Čas je z počítače podepisujícího')
-    if (s.problem) add('warn', s.problem)
-  }
+  checks.append(...signatureChecks(s).map(({ level, text }) => el('li', text, level)))
   card.append(checks)
 
   if (s.page !== undefined) {
@@ -814,28 +843,11 @@ $('revision').querySelector('button')!.onclick = async () => {
 /** Bez `pdf`, třeba u zaheslovaného nebo poškozeného dokumentu, vrátí jen velikost. */
 async function readInfo({ bytes }: OpenedPdf, pdf?: pdfjs.PDFDocumentProxy): Promise<HTMLElement[]> {
   const data = await pdf?.getMetadata().catch(() => undefined)
-  const info = (data?.info ?? {}) as Record<string, string | undefined>
-  // Novější dokumenty mívají údaje jen v XMP.
-  const fromXmp = (key: string): string => [data?.metadata?.get(key) ?? ''].flat().join(', ')
-  const read = (key: string, xmp: string) => (info[key] || fromXmp(xmp)).trim()
-  const time = (key: string, xmp: string) => {
-    const date = pdfjs.PDFDateString.toDateObject(info[key] ?? '') ?? new Date(fromXmp(xmp).trim())
-    return Number.isNaN(date.getTime()) ? '' : formatTime(date.toISOString())
-  }
-  const rows = [
-    ['Název', read('Title', 'dc:title')],
-    ['Autor', read('Author', 'dc:creator')],
-    ['Předmět', read('Subject', 'dc:description')],
-    ['Klíčová slova', read('Keywords', 'pdf:keywords')],
-    ['Vytvořeno', time('CreationDate', 'xmp:createdate')],
-    ['Upraveno', time('ModDate', 'xmp:modifydate')],
-    ['Aplikace', read('Creator', 'xmp:creatortool')],
-    ['Tvůrce PDF', read('Producer', 'pdf:producer')],
-    ['Verze PDF', info.PDFFormatVersion],
-    ['Počet stran', pdf && String(pdf.numPages)],
-    ['Velikost', formatSize(bytes.length)],
-  ]
-  return rows.flatMap(([label, value]) => (value ? [el('dt', label), el('dd', value)] : []))
+  const rows = infoRows(bytes.length, {
+    info: data?.info as Record<string, unknown> | undefined, xmp: (key) => data?.metadata?.get(key),
+    parseDate: (value) => pdfjs.PDFDateString.toDateObject(value), pages: pdf?.numPages,
+  })
+  return rows.flatMap(([label, value]) => [el('dt', label), el('dd', value)])
 }
 
 function showInfo() {
@@ -849,6 +861,7 @@ const certSelect = $<HTMLSelectElement>('cert')
 const selectedCert = () => certs.find((c) => c.id === certSelect.value)
 const rememberCert = () => localStorage.setItem('cert', certSelect.value)
 const visible = () => !!tab?.form?.visible
+let preparing = false // čeká se na seznam certifikátů, systém na něj může potřebovat i několik sekund
 
 /** Načte certifikáty a logo do formuláře. Když není čím podepsat, řekne to a vrátí false. */
 async function prepareSigning(): Promise<boolean> {
@@ -874,10 +887,18 @@ async function prepareSigning(): Promise<boolean> {
 
 $('sign').onclick = async () => {
   const t = tab!
-  if (!await prepareSigning() || t.stale || t.busy || t.revision) return // mezitím se s dokumentem začalo dít něco jiného
+  if (preparing) return
+  preparing = true
+  updateControls()
+  const ready = await prepareSigning()
+  preparing = false
+  updateControls()
+  if (!ready || t.stale || t.busy || t.revision || t.state !== 'shown') return // mezitím se s dokumentem začalo dít něco jiného
   t.form ??= { visible: t.pdf.allowed !== 'invisible', copy: false }
-  if (t === tab) $('side').scrollTop = 0
   updateForm()
+  if (t !== tab) return
+  $('side').scrollTop = 0
+  certSelect.focus({ preventScroll: true })
 }
 
 /** Ukáže rozepsané podepisování zobrazené karty. */
@@ -893,9 +914,10 @@ function updateForm() {
   $('cert-info').textContent = cert ? [cert.organization, `Vydavatel: ${cert.issuer}`].filter(Boolean).join(' · ') : 'Žádný certifikát právě neplatí.'
   $('hint').textContent = !visible()
     ? locked ? 'Autor dokument uzamkl, přidat lze jen neviditelný podpis.' : 'Neviditelný podpis bude součástí dokumentu, ale na žádné straně se neukáže.'
-    : form?.placed ? `Podpis bude na straně ${form.placed.page + 1}. Tažením ho přesunete, za okraje změníte jeho velikost.` : 'Tažením myší vyznačte v dokumentu místo podpisu.'
+    : form?.placed ? `Podpis bude na straně ${form.placed.page + 1}. Tažením ho přesunete, za okraje změníte jeho velikost.` : 'Klikněte do dokumentu na místo podpisu, nebo ho vyznačte tažením.'
   stampName.textContent = cert?.name ?? 'Podpis'
   $('logo-row').hidden = !visible()
+  $('place').hidden = !visible() || !!form?.placed
   // Klíčenka se ptá zvlášť na klíč a zvlášť na program; „Povolit“ platí jen jednou.
   $('save-info').textContent = tab?.busy === 'sign' && mac ? 'Pokud se Klíčenka ptá na heslo, zvolte v obou oknech „Vždy povolit“. Příště už se ptát nebude.'
     : waiting ? 'Podepsat půjde, až se dokončí podpis v jiné kartě.'
@@ -935,8 +957,6 @@ stamp.tabIndex = 0
 stamp.setAttribute('role', 'group')
 stamp.setAttribute('aria-label', 'Místo podpisu. Šipky ho posouvají, se Shiftem mění velikost, Delete ho odstraní.')
 
-interface Box { x: number; y: number; width: number; height: number }
-
 function placeStamp({ el: page }: View, { x, y, width, height }: Box) {
   Object.assign(stamp.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
   if (stamp.parentElement !== page) page.append(stamp)
@@ -946,10 +966,7 @@ function placeStamp({ el: page }: View, { x, y, width, height }: Box) {
 function stampBox(): Box | undefined {
   const placed = tab?.form?.placed
   const v = placed && tab?.views[placed.page]?.viewport
-  if (!placed || !v) return undefined
-  const [x1, y1] = v.convertToViewportPoint(placed.rect[0], placed.rect[1])
-  const [x2, y2] = v.convertToViewportPoint(placed.rect[2], placed.rect[3])
-  return { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) }
+  return placed && v && toBox(placed, v)
 }
 
 function showStamp() {
@@ -958,31 +975,22 @@ function showStamp() {
   else stamp.remove()
 }
 
-/** Uloží místo podpisu zadané v bodech obrazovky; vždy zůstane celé na straně. */
+/** Uloží místo podpisu zadané v bodech obrazovky. */
 function setPlace(page: number, box: Box) {
   if (!tab?.form) return
-  const { viewport } = tab.views[page]
-  const width = Math.min(viewport.width, box.width)
-  const height = Math.min(viewport.height, box.height)
-  const x = clamp(box.x, 0, viewport.width - width)
-  const y = clamp(box.y, 0, viewport.height - height)
-  const [x1, y1] = viewport.convertToPdfPoint(x, y)
-  const [x2, y2] = viewport.convertToPdfPoint(x + width, y + height)
-  tab.form.placed = { page, rect: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] }
+  tab.form.placed = toPlacement(page, box, tab.views[page].viewport)
   updateForm()
 }
 
-/** Posune strany určené světovými směry (`se` je pravý dolní roh), `move` posune celý obdélník. */
-function adjust(box: Box, how: string, dx: number, dy: number, { width, height, scale }: pdfjs.PageViewport): Box {
-  if (how === 'move') return { ...box, x: clamp(box.x + dx, 0, width - box.width), y: clamp(box.y + dy, 0, height - box.height) }
-  const minWidth = Math.min(MIN_STAMP.width * scale, box.width)
-  const minHeight = Math.min(MIN_STAMP.height * scale, box.height)
-  let [left, top, right, bottom] = [box.x, box.y, box.x + box.width, box.y + box.height]
-  if (how.includes('w')) left = clamp(left + dx, 0, right - minWidth)
-  if (how.includes('e')) right = clamp(right + dx, left + minWidth, width)
-  if (how.includes('n')) top = clamp(top + dy, 0, bottom - minHeight)
-  if (how.includes('s')) bottom = clamp(bottom + dy, top + minHeight, height)
-  return { x: left, y: top, width: right - left, height: bottom - top }
+/** Umístí podpis bez myši: obvyklá velikost dole uprostřed zobrazené strany, šipkami ho jde posunout. */
+$('place').onclick = () => {
+  if (!tab?.form || !tab.views.length || tab.busy) return
+  const page = Math.max(0, tab.shownPage)
+  const { width, height, scale } = tab.views[page].viewport
+  const size = { width: STAMP.width * scale, height: STAMP.height * scale }
+  setPlace(page, { x: (width - size.width) / 2, y: height - size.height - 40 * scale, ...size })
+  stamp.scrollIntoView({ block: 'nearest' })
+  stamp.focus({ preventScroll: true })
 }
 
 /** Tažení mimo podpis kreslí nové místo, kliknutí vloží obvyklou velikost. Hotový podpis se tažením přesouvá, za úchyty mění velikost. */
@@ -1072,8 +1080,12 @@ $('sign-form').onsubmit = async (e) => {
   t.busy = undefined
   if (result.ok && result.value) {
     // Mezitím mohla přibýt nebo se zobrazit jiná karta, podpis ale patří té, kde vznikl.
+    const { scale } = t
+    if (t === tab) saveScroll()
+    const { scroll } = t
     replacePdf(t, result.value)
-    t.target = result.value.signatures.at(-1)?.page
+    Object.assign(t, { scale, scroll }) // dokument vypadá stejně, uživatel zůstane, kde byl
+    t.target = result.value.signatures.at(-1)?.page // na neviditelný podpis se posouvat nemá kam
     if (t === tab) activate(t)
     notify(`Dokument je podepsaný a uložený jako ${t.pdf.name}.`, true)
   } else if (!result.ok && !result.cancelled) notify(t === tab ? result.error : `${t.pdf.name}: ${result.error}`)
@@ -1084,7 +1096,10 @@ $('sign-form').onsubmit = async (e) => {
 
 const sizer = $('sizer')
 function resizeSide(width: number) {
-  $('side').style.width = `${Math.round(clamp(width, 240, innerWidth * 0.6))}px`
+  const [min, max] = [240, Math.round(innerWidth * 0.6)]
+  const now = Math.round(clamp(width, min, max))
+  $('side').style.width = `${now}px`
+  for (const [name, value] of Object.entries({ min, max, now })) sizer.setAttribute(`aria-value${name}`, String(value))
 }
 resizeSide(Number(localStorage.getItem('sideWidth')) || 320)
 sizer.onpointerdown = (e) => { e.preventDefault(); sizer.setPointerCapture(e.pointerId); sizer.classList.add('active') }

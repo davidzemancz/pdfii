@@ -8,8 +8,8 @@ export type { Placement }
 export const STAMP = { width: 200, height: 60 }
 export const MIN_STAMP = { width: 60, height: 20 }
 
-/** `trusted` chybí, když systém důvěru nedokázal posoudit. */
-export type Signature = Omit<SignatureInfo, 'certs' | 'timestampCerts'> & { trusted?: boolean; timestampTrusted?: boolean }
+/** Když `trusted` nebo `timestampTrusted` chybí, systém důvěru nedokázal posoudit. */
+export type Signature = Omit<SignatureInfo, 'certs' | 'timestampCerts' | 'claimedTime'> & { trusted?: boolean; timestampTrusted?: boolean }
 /** Co se zjistilo o obsahu dokumentu. */
 export interface Report {
   signatures: Signature[]
@@ -79,7 +79,7 @@ export interface Api {
   shareMenu(): void
   /** Vloží soubor zobrazeného dokumentu do schránky. */
   copyFile(): void
-  /** Nainstaluje staženou verzi a znovu aplikaci spustí. */
+  /** Nainstaluje staženou verzi a znovu aplikaci spustí. Dokud se v některém okně podepisuje, jen na to upozorní. */
   restart(): void
   setState(state: UiState): void
   onCommand(callback: (command: Command) => void): void

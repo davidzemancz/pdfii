@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +7,6 @@ import { degrees, PDFDocument, PDFName } from 'pdf-lib'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { SigningCancelled, type CertStore } from '../src/main/certstore/index.ts'
 import { runCommand } from '../src/main/cli/commands.ts'
-import { plain } from '../src/main/cli/confirm.ts'
 import { pageSize, toPdfRect } from '../src/main/pdf/pages.ts'
 import { inspectPdf } from '../src/main/pdf/verify.ts'
 import { createSigning } from '../src/main/signing.ts'
@@ -149,7 +148,22 @@ test('strana bez uvedeného rozměru má stejnou velikost jako v pdf.js', async 
   assert.deepEqual(pageSize(page), { width, height })
 })
 
-test('název souboru nemůže rozhodit text dotazu', () => {
-  assert.equal(plain('a\u2028b\u2029c'), 'a b c')
-  assert.equal(plain('a\nPodpis: b\u202Efdp.pdf'), 'a Podpis: b fdp.pdf')
-})
+test('podpis přesně u okraje strany A4 se vejde', inTemp(async (dir) => {
+  const doc = await PDFDocument.create()
+  doc.addPage([595.276, 841.89])
+  const path = join(dir, 'a.pdf')
+  writeFileSync(path, await doc.save())
+  const { run } = await commandLine()
+  assert.equal((await run('sign', path, '--at', '1,395.276,781.89')).signatures.length, 1)
+}))
+
+test('odkaz přesměrovaný během dotazu nepřepíše jiný soubor', { skip: process.platform === 'win32' }, inTemp(async (dir) => {
+  const [path, other, link] = ['a.pdf', 'cizi.pdf', 'odkaz.pdf'].map((name) => join(dir, name))
+  writeFileSync(path, await samplePdf(false))
+  writeFileSync(other, 'cizí')
+  symlinkSync(path, link)
+  const { run, questions } = await commandLine(true, undefined, async () => { unlinkSync(link); symlinkSync(other, link) })
+  await assert.rejects(run('sign', path, '--out', link), /nahradil jiný/)
+  assert.ok(questions[0].includes('Původní soubor bude přepsán.'))
+  assert.equal(readFileSync(other, 'utf8'), 'cizí')
+}))

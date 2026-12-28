@@ -12,7 +12,8 @@ import { copyName, readPdf, type ListedCert, type Signing } from '../signing.ts'
 
 const HELP = `Podepisování PDF certifikátem ze systémového úložiště.
 
-  pdfii certs                  vypíše certifikáty, kterými jde podepisovat
+  pdfii certs                  vypíše certifikáty k podepisování, i ty, které právě
+                               neplatí (usable je false)
   pdfii info <soubor>          vypíše rozměry stran a podpisy v dokumentu
   pdfii sign <soubor> [volby]  podepíše dokument
 
@@ -30,7 +31,16 @@ Každý podpis musí uživatel potvrdit v okně, které se mu ukáže na obrazov
 čeká, nechte mu proto několik minut. Systém se pak může zeptat ještě na heslo nebo PIN.
 
 Výsledek je JSON na standardním výstupu, chyba je text na chybovém výstupu.
-Návratový kód: 0 hotovo, 1 chyba, 2 uživatel podpis odmítl.`
+Návratový kód: 0 hotovo, 1 chyba, 2 uživatel podpis odmítl nebo zrušil zadání hesla či PINu.
+
+Co znamenají údaje o podpisech ve výstupu info a sign:
+  integrity         ok neporušený, broken porušený, unsupported ho nejde ověřit
+  coversWholeFile   podpis kryje celý soubor; když ne, laterChanges říká, co přibylo potom:
+                    none nic viditelného, signatures další podpisy, content změnil se obsah
+  lockBroken        podpis další změny zakázal, a přesto nějaké přibyly
+  trusted           vydavatel certifikátu je důvěryhodný; když chybí, systém to neposoudil
+  timeSource        signer čas uvedl podepisující, timestamp je z časového razítka
+  allowedSignature  jaký podpis jde přidat: any, invisible jen neviditelný, none žádný`
 
 interface Context {
   signing: Signing
@@ -92,6 +102,7 @@ async function sign(path: string, { at, cert, out }: { at?: string; cert?: strin
   if (!await confirm(describe(path, target, overwrite, place, certificate))) throw new SigningCancelled('Uživatel podpis odmítl, dokument nebyl podepsán.')
   // Dotaz může čekat minuty a uživatel si dokument mohl před souhlasem otevřít.
   if (Buffer.compare((await readPdf(path)).bytes, document.bytes) !== 0) throw new UserError('Dokument se během dotazu změnil, proto nebyl podepsán. Zkontrolujte ho a spusťte příkaz znovu.')
+  if (overwrite && !await isSameFile(target, path)) throw new UserError(`Soubor ${target} během dotazu nahradil jiný, proto nebyl přepsán.`)
   const { report } = await signing.sign(document, chosen, place, { path: target, replace: overwrite })
   return { path: target, certificate, signatures: report.signatures.map(present) }
 }
@@ -125,6 +136,7 @@ function readPlace(at: string, pages: PDFPage[]): Placement {
   if (!page) throw new UserError(`Strana ${number} v dokumentu není, má jich ${pages.length}.`)
   if (width < MIN_STAMP.width || height < MIN_STAMP.height) throw new UserError(`Podpis musí mít aspoň ${MIN_STAMP.width} × ${MIN_STAMP.height} bodů.`)
   const size = pageSize(page)
-  if (x < 0 || y < 0 || x + width > size.width || y + height > size.height) throw new UserError(`Podpis se na stranu ${number} nevejde, její rozměry jsou ${size.width} × ${size.height} bodů.`)
+  const rounding = 0.01 // rozměry stran bývají zaokrouhlené a součet desetinných čísel není přesný
+  if (x < 0 || y < 0 || x + width > size.width + rounding || y + height > size.height + rounding) throw new UserError(`Podpis se na stranu ${number} nevejde, její rozměry jsou ${size.width} × ${size.height} bodů.`)
   return { page: number - 1, rect: toPdfRect(page, { x, y, width, height }) }
 }

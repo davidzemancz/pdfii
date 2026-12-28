@@ -7,7 +7,7 @@ export interface AppWindow {
   /** Dokumenty, které mají v tomto okně kartu. */
   readonly documents: Set<number>
   state: UiState
-  /** Pošle zprávu stránce okna. Dokud se nenačte, zprávy počkají. */
+  /** Pošle zprávu stránce okna. Dokud se nenačte, i znovu po pádu, zprávy počkají. */
   send(channel: string, ...args: unknown[]): void
   /** Ukáže okno nad ostatními. */
   show(): void
@@ -19,9 +19,16 @@ interface WindowsOptions {
   onActive(state: UiState): void
   /** Okno i s jeho dokumenty zavřel uživatel. */
   onClosed(documents: Iterable<number>): void
+  /** Smí uživatel okno zavřít? */
+  canClose(w: AppWindow): boolean
+  /** Stránka okna spadla a načítá se znovu, prázdná. `again` znamená, že krátce předtím spadla taky. */
+  onCrash(w: AppWindow, again: boolean): void
 }
 
-export function createWindows({ create, onActive, onClosed }: WindowsOptions) {
+/** Pád do minuty po předchozím nejspíš způsobil některý z otevřených dokumentů. */
+const CRASH_LOOP = 60_000
+
+export function createWindows({ create, onActive, onClosed, canClose, onCrash }: WindowsOptions) {
   let windows: AppWindow[] = [] // první je to, se kterým uživatel pracoval naposledy
   const latest = new Map<string, unknown[]>() // co naposledy dostala všechna okna, dozví se i nové
 
@@ -33,8 +40,10 @@ export function createWindows({ create, onActive, onClosed }: WindowsOptions) {
   /** Vytvoří okno, které zatím mezi okna aplikace nepatří. */
   function prepare(options?: BrowserWindowConstructorOptions): AppWindow {
     const window = create(options)
-    const loaded = new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()) })
-    return {
+    const load = () => new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()) })
+    let loaded = load()
+    let crashed = -Infinity
+    const w: AppWindow = {
       window, documents: new Set(), state: { several: false, canSign: false, busy: false },
       send(channel, ...args) {
         void loaded.then(() => { if (!window.isDestroyed()) window.webContents.send(channel, ...args) })
@@ -44,6 +53,17 @@ export function createWindows({ create, onActive, onClosed }: WindowsOptions) {
         window.show()
       },
     }
+    window.webContents.on('render-process-gone', () => {
+      if (window.isDestroyed()) return
+      const again = Date.now() - crashed < CRASH_LOOP
+      crashed = Date.now()
+      loaded = load()
+      window.webContents.reload()
+      latest.forEach((args, channel) => w.send(channel, ...args))
+      onCrash(w, again)
+    })
+    window.on('close', (e) => { if (!canClose(w)) e.preventDefault() })
+    return w
   }
 
   function add(w: AppWindow) {

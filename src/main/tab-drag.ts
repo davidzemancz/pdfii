@@ -46,8 +46,25 @@ export function createTabDrag({ windows, cursor, prepare, add, move }: TabDragOp
     return top && point.y < top.window.getContentBounds().y + STRIP + (top === over ? SLACK : 0) ? top : undefined
   }
 
+  /** Některé z oken během tažení zmizelo, třeba ho uživatel zavřel klávesami. */
+  const isLost = ({ origin, carried }: Drag) => [origin, carried].some((w) => w?.window.isDestroyed())
+
+  /** Tažení skončí tam, kde zrovna je. Potřeba, když zmizí okno, které by jeho konec ohlásilo, nebo samotná karta. */
+  function abandon({ carried, over, spare, timer }: Drag) {
+    clearInterval(timer)
+    drag = undefined
+    over?.send('tab-leave')
+    if (spare && !spare.window.isDestroyed()) spare.window.destroy()
+    if (carried && !carried.window.isDestroyed()) {
+      carried.window.setOpacity(1)
+      carried.show()
+    }
+  }
+
+  /** Posune kartu za kurzorem. Volá se pravidelně během tažení a naposledy při jeho konci. */
   function step() {
     if (!drag) return
+    if (isLost(drag)) { abandon(drag); return }
     const { tab, origin, bounds: { width, height } } = drag
     const point = cursor()
     const over = stripAt(drag, point)
@@ -95,6 +112,8 @@ export function createTabDrag({ windows, cursor, prepare, add, move }: TabDragOp
     end(cancelled: boolean) {
       if (!drag) return
       if (!cancelled) step() // kurzor se od posledního kroku mohl pohnout
+      if (!drag) return
+      if (isLost(drag)) { abandon(drag); return }
       const { tab, origin, bounds, carried, over, spare, timer } = drag
       clearInterval(timer)
       drag = undefined

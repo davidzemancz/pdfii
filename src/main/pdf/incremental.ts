@@ -1,13 +1,17 @@
 // Přírůstkový zápis PDF: původní bajty zůstanou beze změny a na konec se připojí
 // jen nové a změněné objekty. Jen tak zůstanou platné podpisy, které už v souboru jsou.
-import { ParseSpeeds, PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFObject, PDFObjectParser, PDFRef, PDFStream, PDFName, PDFNumber } from 'pdf-lib'
+import { ParseSpeeds, PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFObject, PDFObjectParser, PDFRef, PDFName, PDFNumber } from 'pdf-lib'
 import { randomBytes } from 'node:crypto'
 import { UserError } from '../errors.ts'
+import { pageTree } from './pages.ts'
+import { Xref, type Section } from './xref.ts'
 
 export const latin1 = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
 
-interface Xref { offset: number; isStream: boolean; dict: PDFDict }
-
+/**
+ * Načte dokument pomocí pdf-lib. Pozor: ta nečte tabulky xref a pro objekt, který je v souboru víckrát, použije poslední výskyt.
+ * V podvrženém souboru proto může vidět něco jiného než prohlížeč; co na tom záleží, se ověřuje pomocí xref.ts.
+ */
 export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
   try {
     return await PDFDocument.load(bytes, { updateMetadata: false, parseSpeed: ParseSpeeds.Fastest })
@@ -18,48 +22,69 @@ export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
   }
 }
 
-function readLastXref(bytes: Uint8Array, doc: PDFDocument): Xref {
-  const broken = () => new UserError('Dokument má poškozenou vnitřní strukturu, podpis do něj nejde bezpečně přidat.')
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const at = buf.lastIndexOf('startxref')
-  if (at < 0) throw broken()
-  const m = /^startxref\s+(\d+)/.exec(buf.toString('latin1', at, at + 60))
-  if (!m) throw broken()
-  const offset = Number(m[1])
-  const head = buf.toString('latin1', offset, offset + 60)
-  let isStream: boolean
-  let dictAt: number
-  const obj = /^\s*\d+\s+\d+\s+obj\s*/.exec(head)
-  if (/^\s*xref\b/.test(head)) {
-    const t = buf.indexOf('trailer', offset)
-    if (t < 0) throw broken()
-    isStream = false
-    dictAt = t + 'trailer'.length
-  } else if (obj) {
-    isStream = true
-    dictAt = offset + obj[0].length
-  } else throw broken()
-  while (/\s/.test(String.fromCharCode(buf[dictAt]))) dictAt++
-  const parsed = PDFObjectParser.forBytes(bytes.subarray(dictAt), doc.context).parseObject()
-  const dict = parsed instanceof PDFStream ? parsed.dict : parsed
-  if (!(dict instanceof PDFDict) || !(dict.get(PDFName.of('Root')) instanceof PDFRef)) throw broken()
-  return { offset, isStream, dict }
+const broken = () => new UserError('Dokument má poškozenou vnitřní strukturu, podpis do něj nejde bezpečně přidat.')
+
+/** Přečte tabulky xref a ověří, že pdf-lib vidí to samé co prohlížeč. Jinak by se podepsalo něco jiného, než co má uživatel před sebou. */
+function readXref(bytes: Uint8Array, doc: PDFDocument): Xref {
+  const N = PDFName.of
+  try {
+    const xref = new Xref(bytes, doc.context).all()
+    const root = xref.sections[0].dict.get(N('Root'))
+    if (!(root instanceof PDFRef) || doc.context.lookup(root) !== doc.catalog) throw broken()
+    const { pages, nodes } = pageTree(doc)
+    const form = doc.catalog.lookup(N('AcroForm'))
+    // Všechno, co se při podepisování přepisuje, a cesta ke stranám.
+    const used = [root, ...nodes, doc.catalog.get(N('AcroForm')), form instanceof PDFDict ? form.get(N('Fields')) : undefined, ...pages.map((p) => p.get(N('Annots')))]
+    for (const ref of used) {
+      if (ref instanceof PDFRef && String(xref.object(ref.objectNumber)) !== String(doc.context.lookup(ref))) throw broken()
+    }
+    if (hasBrokenEntry(xref) && hasOtherRoot(bytes, doc, root)) throw broken()
+    return xref
+  } catch (e) {
+    if (!(e instanceof UserError)) console.error('Struktura dokumentu:', e)
+    throw broken()
+  }
+}
+
+/** Na některém z uvedených míst objekt není. Prohlížeč pak tabulkám přestane věřit a strukturu si odvodí sám. */
+function hasBrokenEntry(xref: Xref): boolean {
+  const seen = new Set<number>()
+  for (const { entries } of xref.sections) {
+    for (const [num, entry] of entries) {
+      if (seen.has(num)) continue
+      seen.add(num)
+      if (entry !== 'free' && 'offset' in entry && xref.bodyAt(num, entry.offset) === undefined) return true
+    }
+  }
+  return false
+}
+
+/** V souboru je hlavička s jiným katalogem, který by si prohlížeč při odvozování mohl vybrat. */
+function hasOtherRoot(bytes: Uint8Array, doc: PDFDocument, root: PDFRef): boolean {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  for (let at = buffer.indexOf('trailer'); at >= 0; at = buffer.indexOf('trailer', at + 1)) {
+    try {
+      const dict = PDFObjectParser.forBytes(bytes.subarray(at + 'trailer'.length), doc.context).parseObject()
+      if (dict instanceof PDFDict && (dict.get(PDFName.of('Root')) ?? root) !== root) return true
+    } catch { /* není to hlavička */ }
+  }
+  return false
 }
 
 export class IncrementalUpdate {
   readonly doc: PDFDocument
   readonly rootRef: PDFRef
   private readonly original: Uint8Array
-  private readonly xref: Xref
+  private readonly last: Section
   private readonly firstNew: number
   private readonly changed = new Set<PDFRef>()
 
-  private constructor(original: Uint8Array, doc: PDFDocument, xref: Xref) {
+  private constructor(original: Uint8Array, doc: PDFDocument, last: Section) {
     this.original = original
     this.doc = doc
-    this.xref = xref
-    this.rootRef = xref.dict.get(PDFName.of('Root')) as PDFRef
-    const size = xref.dict.lookup(PDFName.of('Size'), PDFNumber).asNumber()
+    this.last = last
+    this.rootRef = last.dict.get(PDFName.of('Root')) as PDFRef
+    const size = last.dict.lookup(PDFName.of('Size'), PDFNumber).asNumber()
     // Číslo objektu může být obsazené, i když ho pdf-lib nezná (například samotný xref stream).
     doc.context.largestObjectNumber = Math.max(doc.context.largestObjectNumber, size - 1)
     this.firstNew = doc.context.largestObjectNumber + 1
@@ -67,7 +92,7 @@ export class IncrementalUpdate {
 
   static async open(original: Uint8Array): Promise<IncrementalUpdate> {
     const doc = await loadPdf(original)
-    return new IncrementalUpdate(original, doc, readLastXref(original, doc))
+    return new IncrementalUpdate(original, doc, readXref(original, doc).sections[0])
   }
 
   get catalog(): PDFDict { return this.doc.context.lookup(this.rootRef, PDFDict) }
@@ -97,16 +122,16 @@ export class IncrementalUpdate {
     const bodyAt = writeObj(ref, body)
 
     const xrefAt = pos
-    const xrefRef = this.xref.isStream ? context.nextRef() : undefined
+    const xrefRef = this.last.isStream ? context.nextRef() : undefined
     const newId = () => PDFHexString.of(randomBytes(16).toString('hex'))
-    const oldId = this.xref.dict.lookupMaybe(PDFName.of('ID'), PDFArray)
+    const oldId = this.last.dict.lookupMaybe(PDFName.of('ID'), PDFArray)
     const trailer = context.obj({
       Size: context.largestObjectNumber + 1,
       Root: this.rootRef,
       ID: [oldId?.get(0) ?? newId(), newId()],
-      Prev: this.xref.offset,
+      Prev: this.last.at,
     })
-    const info = this.xref.dict.get(PDFName.of('Info'))
+    const info = this.last.dict.get(PDFName.of('Info'))
     if (info) trailer.set(PDFName.of('Info'), info)
 
     // pdf-lib spojuje jen sousední záznamy, proto musí přijít seřazené.

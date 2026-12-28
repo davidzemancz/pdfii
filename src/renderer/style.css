@@ -7,6 +7,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+header, #tabs, #thumbs { user-select: none; } /* Vybrat vše má označit jen dokument */
 header { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
 #tabs { flex: none; display: flex; gap: 4px; padding: 6px 14px 0; overflow-x: auto; scrollbar-width: none; }
 .tab { flex: 0 1 220px; min-width: 110px; display: flex; align-items: center; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--muted); }
@@ -78,6 +79,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #pages { width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .page { position: relative; scroll-margin-top: 20px; background: #fff; box-shadow: 0 1px 4px #0004; }
 .page canvas { display: block; width: 100%; height: 100%; }
+.missing { display: grid; place-content: center; padding: 10px; overflow: hidden; text-align: center; color: #5d6573; }
 /* Podle pdf_viewer.css z pdfjs-dist, proměnné nastavuje TextLayer. */
 .textLayer { --scale-round-x: 1px; --scale-round-y: 1px; position: absolute; inset: 0; overflow: clip; line-height: 1; transform-origin: 0 0; mix-blend-mode: multiply; }
 .textLayer[data-main-rotation='90'] { transform: rotate(90deg) translateY(-100%); }
@@ -120,6 +122,7 @@ form select { width: 100%; margin-top: 4px; }
 #logo-row label { flex: 1; }
 #logo-image { width: 40px; height: 40px; object-fit: contain; background: #fff; border-radius: 4px; padding: 3px; }
 form p { margin: 6px 0 12px; }
+#place { display: block; margin: -6px 0 12px; }
 .row { display: flex; justify-content: space-between; gap: 8px; }
 .sig { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .sig:first-child { border-top: 0; padding-top: 0; }
@@ -136,5 +139,6 @@ form p { margin: 6px 0 12px; }
 #info dt { color: var(--muted); }
 #info dd { margin: 0; overflow-wrap: anywhere; }
 #message { position: fixed; z-index: 3; bottom: 20px; left: 50%; translate: -50%; max-width: 640px; display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-radius: 8px; background: #7d1a14; color: #fff; }
+#message span { min-width: 0; overflow-wrap: anywhere; } /* dlouhý název souboru by odsunul zavírací tlačítko mimo okno */
 #message.info { background: #1c5a36; }
 #message button { border: 0; background: none; color: inherit; font-size: 18px; padding: 0 4px; }

@@ -13,13 +13,19 @@ function screen() {
   const cursor = { x: 0, y: 0 }
   function create(name: string, bounds: Rectangle, docs: number[]) {
     const state = { bounds, opacity: 1, visible: false, destroyed: false }
-    const window = {
+    const methods = {
       getBounds: () => state.bounds, getNormalBounds: () => state.bounds, setBounds: (b: Rectangle) => { state.bounds = b },
       getContentBounds: () => ({ ...state.bounds, y: state.bounds.y + TITLE, height: state.bounds.height - TITLE }),
       setOpacity: (o: number) => { state.opacity = o }, isVisible: () => state.visible, showInactive: () => { state.visible = true },
       isMinimized: () => false, isFullScreen: () => false, isMaximized: () => false,
-      isDestroyed: () => state.destroyed, destroy: () => { state.destroyed = true },
+      destroy: () => { state.destroyed = true },
     }
+    // Zavřené okno v Electronu při každém volání vyhodí chybu.
+    const alive = Object.entries(methods).map(([key, method]) => [key, (value: never) => {
+      if (state.destroyed) throw new TypeError('Object has been destroyed')
+      return method(value)
+    }])
+    const window = { ...Object.fromEntries(alive), isDestroyed: () => state.destroyed }
     const send = (channel: string) => { log.push(`${name} ${channel}`) }
     return Object.assign({ window, documents: new Set(docs), state: {}, send, show: () => { state.visible = true } } as unknown as AppWindow, { name, shown: state })
   }
@@ -118,4 +124,34 @@ test('zrušené tažení vrátí kartu i okno na původní místo', () => {
   s.moveTo(300, 900)
   s.drag.end(true)
   assert.deepEqual(a.shown.bounds, { x: 0, y: 0, ...size })
+})
+
+for (const docs of [[1, 2], [1]]) {
+  test(`zavření okna ${docs.length > 1 ? 's víc kartami' : 's jedinou kartou'} tažení ukončí`, () => {
+    const s = screen()
+    const a = s.add('A', { x: 0, y: 0, ...size }, docs)
+    s.moveTo(50, 40)
+    s.drag.start(a, tab(1))
+    a.shown.destroyed = true
+    s.all.length = 0
+    s.moveTo(300, 900)
+    s.moveTo(300, 950)
+    s.drag.end(true)
+    assert.ok(s.prepared.every((w) => w.shown.destroyed), 'připravené skryté okno by nedovolilo aplikaci ukončit')
+  })
+}
+
+test('když zmizí okno, kde tažení začalo, vytažená karta zůstane na místě', () => {
+  const s = screen()
+  const a = s.add('A', { x: 0, y: 0, ...size }, [1, 2])
+  s.moveTo(50, 40)
+  s.drag.start(a, tab(2, 1))
+  s.moveTo(300, 900)
+  a.shown.destroyed = true // zavřená byla i zbývající karta
+  s.all.splice(s.all.indexOf(a), 1)
+  s.moveTo(400, 950)
+  const { bounds } = s.prepared[0].shown
+  s.moveTo(600, 990)
+  assert.equal(s.prepared[0].shown.bounds, bounds)
+  assert.ok(!s.prepared[0].shown.destroyed && s.prepared[0].shown.opacity === 1)
 })

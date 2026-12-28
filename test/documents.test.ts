@@ -138,3 +138,34 @@ test('soubor zavřený během opětovného otevírání se otevře v nové kart�
   assert.equal(again.file?.report, '%PDF- nový')
   assert.equal(new Set([id, reopened.id, again.id]).size, 3)
 }))
+
+test('soubor otevíraný dvakrát naráz má jednu kartu', inTemp(async (dir) => {
+  const [a, b] = files(dir, 'a.pdf', 'b.pdf')
+  const documents = create()
+  const [first, second, other] = await Promise.all([documents.open(a), documents.open(a), documents.open(b)])
+  assert.ok(first.file)
+  assert.deepEqual(second, { id: first.id })
+  assert.notEqual(other.id, first.id)
+}))
+
+test('dokument zavřený během podpisu se mezi otevřené nevrátí', inTemp(async (dir) => {
+  const [a] = files(dir, 'a.pdf')
+  const documents = create()
+  const { id, file } = await documents.open(a)
+  assert.ok(await documents.sign(id, file!.version, async (f) => {
+    assert.ok(documents.isSigning(new Set([id])) && !documents.isSigning(new Set([id + 1])))
+    documents.close(id)
+    return f
+  }))
+  assert.throws(() => documents.get(id), /není otevřený/)
+}))
+
+test('podepsaná kopie převezme kartu a původní soubor jde otevřít zvlášť', inTemp(async (dir) => {
+  const [a] = files(dir, 'a.pdf')
+  const copy = join(dir, 'a-podepsano.pdf')
+  const documents = create()
+  const { id, file } = await documents.open(a)
+  await documents.sign(id, file!.version, async (f) => { writeFileSync(copy, f.bytes); return { ...f, path: copy } })
+  assert.equal(await documents.find(copy), id)
+  assert.notEqual((await documents.open(a)).id, id)
+}))

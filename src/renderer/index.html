@@ -2,6 +2,7 @@
 <html lang="cs">
 <head>
   <meta charset="utf-8">
+  <!-- Stejné pravidlo posílá i src/main/index.ts, tady je pro případ, že by hlavička chyběla. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:">
   <title>PDF</title>
   <link rel="stylesheet" href="style.css">
@@ -26,7 +27,7 @@
     <button id="find-close" aria-label="Zavřít hledání">×</button>
   </div>
   <main>
-    <div id="viewer" tabindex="0">
+    <div id="viewer" role="region" aria-label="Dokument" tabindex="0">
       <div id="empty">
         <h1>Není otevřený žádný dokument</h1><button id="choose" class="primary">Otevřít</button><p>Dokument PDF sem můžete také přetáhnout.</p>
         <section id="pinned"><button id="add-folder" class="link">Přidat složku</button><h2>Oblíbené složky</h2><ul></ul></section>
@@ -45,12 +46,13 @@
     </div>
     <div id="sizer" role="separator" aria-orientation="vertical" aria-label="Šířka panelu s podpisy" tabindex="0" hidden></div>
     <aside id="side" hidden>
-      <form id="sign-form" hidden>
-        <h2>Podepsat dokument</h2>
+      <form id="sign-form" aria-labelledby="sign-title" hidden>
+        <h2 id="sign-title">Podepsat dokument</h2>
         <label>Certifikát<select id="cert"></select></label>
         <p id="cert-info" class="muted"></p>
         <label><input type="checkbox" id="visible" checked> Viditelný podpis</label>
         <p id="hint"></p>
+        <button type="button" id="place" class="link">Umístit na zobrazenou stranu</button>
         <div id="logo-row">
           <label>Logo<select id="logo">
             <option value="mline">M-line</option>

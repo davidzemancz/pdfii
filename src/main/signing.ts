@@ -8,8 +8,8 @@ import type { LogoStore } from './logo.ts'
 import { allowsSigning, parseCert } from './pdf/cms.ts'
 import { readName } from './pdf/names.ts'
 import { signPdf } from './pdf/sign.ts'
-import { inspectPdf, type Inspection } from './pdf/verify.ts'
-import { saveFile } from './save.ts'
+import { inspectPdf, validAt, type Inspection, type SignatureInfo } from './pdf/verify.ts'
+import { checkUnchanged, saveFile } from './save.ts'
 
 /** Soubor na disku a jeho obsah v okamžiku otevření. */
 export interface PdfFile { path: string; bytes: Uint8Array }
@@ -38,18 +38,42 @@ function describeCert({ id, cert: raw }: StoredCert): CertInfo {
   }
 }
 
+/** Podpis s časem z razítka, u kterého je známý i čas od podepisujícího. */
+const replaceable = (s: SignatureInfo) => s.kind === 'signature' && s.timeSource === 'timestamp' && !!s.claimedTime
+
 export function createSigning(assets: string, store: CertStore, logos: Pick<LogoStore, 'read'>) {
   /** Doplní k podpisům důvěru v jejich certifikáty. */
   async function withTrust({ signatures, allowed }: Inspection): Promise<Report> {
-    const requests = signatures.flatMap((s) => [s.certs, s.timestampCerts ?? []].map((certs) => ({ certs, time: s.time })))
-    const trust = await store.checkTrust(requests).catch(() => [])
-    return { allowed, signatures: signatures.map(({ certs, timestampCerts, ...s }, i) => ({ ...s, trusted: trust[2 * i], timestampTrusted: trust[2 * i + 1] })) }
+    const asked = signatures.map((s) => [
+      { certs: s.certs, time: s.time }, { certs: s.timestampCerts ?? [], time: s.time },
+      ...(replaceable(s) ? [{ certs: s.certs, time: s.claimedTime }] : []),
+    ])
+    const answers = await store.checkTrust(asked.flat()).catch((e) => { console.error('Důvěryhodnost:', e); return [] })
+    let next = 0
+    return { allowed, signatures: signatures.map((info, i) => {
+      const [trusted, timestampTrusted, trustedAtClaimed] = answers.slice(next, next += asked[i].length)
+      const { certs, timestampCerts, claimedTime, ...s } = info
+      if (!replaceable(info) || timestampTrusted) return { ...s, trusted, timestampTrusted }
+      // Razítko může k hotovému podpisu přidat kdokoli, nedůvěryhodné proto nesmí nahradit čas od podepisujícího.
+      const problem = timestampTrusted === false ? 'Přiložené časové razítko nevydala důvěryhodná autorita.' : 'Důvěryhodnost přiloženého časového razítka se nepodařilo zjistit.'
+      return {
+        ...s, trusted: trustedAtClaimed, time: claimedTime, timeSource: 'signer' as const, certValidAtTime: validAt(certs[0], claimedTime!),
+        problem: [s.problem, problem].filter(Boolean).join(' '),
+      }
+    }) }
   }
 
   return {
     /** Certifikáty, kterými jde podepisovat. První jsou platné, z nich ty s nejdelší platností. */
     async listCerts(): Promise<ListedCert[]> {
-      return (await store.list()).filter((c) => allowsSigning(parseCert(c.cert))).map((c) => ({ ...c, info: describeCert(c) }))
+      return (await store.list()).flatMap((c) => {
+        try {
+          return allowsSigning(parseCert(c.cert)) ? [{ ...c, info: describeCert(c) }] : []
+        } catch (e) { // jeden nečitelný certifikát nesmí znemožnit podepisování ostatními
+          console.error('Certifikát:', e)
+          return []
+        }
+      })
         .sort(({ info: a }, { info: b }) => Number(b.usable) - Number(a.usable) || b.notAfter.localeCompare(a.notAfter))
     },
     /** Přečte podpisy v dokumentu a posoudí jejich důvěryhodnost. */
@@ -57,6 +81,7 @@ export function createSigning(assets: string, store: CertStore, logos: Pick<Logo
     /** Podepíše dokument, hotový podpis zkontroluje a teprve potom uloží. Existující soubor přepíše, jen když s tím uživatel souhlasil (`replace`). */
     async sign(document: PdfFile, chosen: StoredCert, place: Placement | undefined, target: Target): Promise<PdfFile & { report: Report }> {
       if (!describeCert(chosen).usable) throw new UserError('Certifikát právě neplatí. Vyberte jiný.')
+      await checkUnchanged(target.path, document) // ať se systém zbytečně neptá na heslo; znovu to ověří saveFile
       const bytes = await signPdf(document.bytes, {
         cert: chosen.cert, chain: chosen.chain, place,
         font: new Uint8Array(await readFile(join(assets, 'NotoSans-Regular.ttf'))),
